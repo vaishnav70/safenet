@@ -1,6 +1,6 @@
 {
-  "apkUrl": "",
-  "changelog": "SafeNet 1.0.0: Guardian Call, Safe Journey, guardian circle, in-app OpenStreetMap with offline area download, Iris dispatch queue, fall detection and wake-phrase monitoring (consent-based).",
-  "versionCode": 1,
-  "versionName": "1.0.0"
+  "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
+  "changelog": "SafeNet 1.1.0: in-app OpenStreetMap with offline area download, Iris dispatch queue (auto-call sequence with provider-pending honesty), fall detection with I-am-safe countdown, wake-phrase monitoring, continuous location sync, and in-app update check with direct APK download. No Android Studio needed.",
+  "versionCode": 2,
+  "versionName": "1.1.0"
 }

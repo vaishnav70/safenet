@@ -5,6 +5,34 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`.
 
 > Your voice. Your safety. Help on the way.
 
+## Download the APK (no Android Studio needed)
+
+GitHub Actions builds the APK automatically on every push to `main`
+(workflow: `.github/workflows/build-apk.yml`).
+
+1. On your Android phone, open:
+   https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk
+2. Download `SafeNet.apk`, then tap it to install.
+3. First time only: Android may ask to allow installing apps from your
+   browser/files app — tap **Settings → Allow**, then install.
+4. Open SafeNet and grant location, microphone and notification permissions
+   when asked (needed for Guardian Call, Safe Journey, fall detection and
+   wake phrase).
+
+If that link says "not found", the first Actions build has not finished yet:
+open https://github.com/vaishnav70/safenet/actions and wait for
+**Build SafeNet APK** to show a green tick, then download again. The APK is
+also attached to each workflow run as the `safenet-debug-apk` artifact.
+
+### Updates inside the app
+
+SafeNet checks `version.json` in this repo on launch (and in
+**More → Check for updates**). When a newer version is published, the app
+shows the changelog and a **Download update** button that opens the latest
+`SafeNet.apk` above — no Android Studio, no hunting for files. Android still
+asks you to confirm the install (normal for APKs outside the Play Store);
+your guardians, settings and login stay as they are.
+
 ## What works in this build
 
 - **Opening animation**: SafeNet logo (S-arc), safety ring, name + slogan (~2 seconds), then login/home.
