@@ -5,6 +5,7 @@ import com.vaishnav.safenet.domain.DispatchLogic
 import com.vaishnav.safenet.domain.DispatchState
 import com.vaishnav.safenet.domain.FallDetector
 import com.vaishnav.safenet.domain.FallEvent
+import com.vaishnav.safenet.domain.MapFallbackLogic
 import com.vaishnav.safenet.domain.MapHtml
 import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.MapZone
@@ -115,9 +116,22 @@ class StandoutLogicTest {
         assertTrue(WakePhrase.matches("please SafeNet madad now", "SafeNet madad"))
         assertTrue(WakePhrase.matches("safenet   madad!", "SafeNet madad"))
         assertFalse(WakePhrase.matches("madad", "SafeNet madad"))
-        assertFalse(WakePhrase.matches("safe net madad", "SafeNet madad"))
         assertFalse(WakePhrase.matches("anything at all", ""))   // blank never fires
         assertFalse(WakePhrase.matches("hi there", "hi"))        // too short never fires
+        assertFalse(WakePhrase.matches("safenet madam", "SafeNet madad")) // confusable
+        assertFalse(WakePhrase.matches("safenet is great", "SafeNet madad"))
+    }
+
+    @Test fun wakePhrase_fuzzyHindiEnglishDevanagariVariants() {
+        // Recogniser spelling/spacing variants of the same spoken phrase.
+        assertTrue(WakePhrase.matches("safe net madad", "SafeNet madad"))
+        assertTrue(WakePhrase.matches("safenet maddad", "SafeNet madad"))
+        assertTrue(WakePhrase.matches("safenet madat", "SafeNet madad"))
+        assertTrue(WakePhrase.matches("safenet bachaao", "SafeNet bachao"))
+        assertTrue(WakePhrase.matches("safenet halp", "SafeNet help"))
+        assertTrue(WakePhrase.matches("सेफनेट मदद", "सेफनेट मदद"))
+        assertTrue(WakePhrase.matches("सेफनेट मदत", "सेफनेट मदद"))
+        assertTrue(WakePhrase.matches("मुझे बचाओ", "बचाओ"))
     }
 
     // ----------------------------------------------------------- dispatch
@@ -170,6 +184,42 @@ class StandoutLogicTest {
         assertEquals(-1, DispatchLogic.nextActionableIndex(emptyList()))
     }
 
+    @Test fun dispatch_planForGuardians_sortsAllByPriority() {
+        val plan = DispatchLogic.buildPlanForGuardians(
+            listOf(
+                com.vaishnav.safenet.domain.GuardianContact("g2", "Friend", "+919222222222", 2),
+                com.vaishnav.safenet.domain.GuardianContact("g1", "Mother", "+919111111111", 1),
+                com.vaishnav.safenet.domain.GuardianContact("g3", "Sister", "+919333333333", 3)
+            )
+        )
+        // All guardians present, priority order, 4 channels each.
+        assertEquals(
+            listOf("g1", "g2", "g3"),
+            plan.map { it.guardianId }.distinct()
+        )
+        assertEquals(12, plan.size)
+    }
+
+    @Test fun dispatch_acknowledgementStopsSequence() {
+        val plan = DispatchLogic.buildPlan(
+            listOf(
+                Triple("g1", "Mother", "+919876543210"),
+                Triple("g2", "Friend", "+919123456780")
+            )
+        )
+        assertTrue(DispatchLogic.nextActionableIndex(plan) >= 0)
+        val acked = DispatchLogic.applyAcknowledgement(plan, "g1")
+        assertTrue(DispatchLogic.isAcknowledged(acked))
+        // Nothing left to action: g2 is not contacted after g1 acknowledged.
+        assertEquals(-1, DispatchLogic.nextActionableIndex(acked))
+        assertTrue(DispatchLogic.isFinished(acked))
+        assertTrue(acked.filter { it.guardianId == "g2" }
+            .none { it.state == DispatchState.QUEUED })
+        // Auto-call steps stay honestly provider-pending, never "done/calling".
+        assertTrue(acked.filter { it.channel == DispatchChannel.IRIS_AUTO_CALL }
+            .all { it.state == DispatchState.PROVIDER_PENDING })
+    }
+
     // ---------------------------------------------------------------- map
     @Test fun mapHtml_containsMarkerTrailZonesAttributionAndEscapes() {
         val html = MapHtml.build(
@@ -185,13 +235,107 @@ class StandoutLogicTest {
         assertFalse(html.contains("googleapis"))    // no paid/keyed map service
     }
 
-    // ------------------------------------------------------------- update
-    @Test fun update_parsesVersionJsonAndCompares() {
-        val info = UpdateLogic.parseVersionJson(
-            """{"versionCode": 2, "versionName": "1.1.0", "apkUrl": "", "changelog": "Fall detection"}"""
+    @Test fun mapHtml_safePointsAccuracyPinchAndNoCdn() {
+        val html = MapHtml.build(
+            centreLat = 28.6139, centreLng = 77.2090, zoom = 99, // clamped
+            safePoints = listOf(
+                MapPoint(28.62, 77.21, "Police <b>station</b> & help"),
+                MapPoint(Double.NaN, 77.21, "broken"), // filtered out
+                MapPoint(28.60, 77.20)                  // blank label defaults
+            ),
+            accuracyMeters = 35.0
         )
-        assertEquals(2, info?.versionCode)
-        assertEquals("1.1.0", info?.versionName)
+        assertTrue(html.contains("safePoints"))
+        assertTrue(html.contains("Police &lt;b&gt;station&lt;/b&gt; &amp; help"))
+        assertFalse(html.contains("Police <b>station</b>")) // escaped for innerHTML too
+        assertFalse(html.contains("broken"))
+        assertTrue(html.contains("Safe point"))
+        assertTrue(html.contains("accuracyMeters=35.0"))
+        assertTrue(html.contains("zoom=${TileLogic.MAX_MAP_ZOOM}"))
+        assertTrue(html.contains("touchmove"))              // drag + pinch
+        assertTrue(html.contains("SafeNetMapBridge"))       // tile/zoom events to Compose
+        assertTrue(html.contains("width:100%;height:100%")) // overlay really covers map
+        assertTrue(html.contains("Loading map tiles"))
+        // Inline only: the OSM tile host is the single external origin.
+        assertFalse(html.contains("<script src"))
+        assertFalse(html.contains("<link"))
+        assertEquals(
+            setOf("tile.openstreetmap.org"),
+            Regex("""https://([a-z0-9.-]+)""").findAll(html).map { it.groupValues[1] }.toSet()
+        )
+    }
+
+    @Test fun tileMath_projectionRoundTripAndVisibleTiles() {
+        val (x, y) = TileLogic.projectToWorldPx(28.6139, 77.2090, 15)
+        val (lat, lng) = TileLogic.worldPxToLatLng(x, y, 15)
+        assertEquals(28.6139, lat, 1e-6)
+        assertEquals(77.2090, lng, 1e-6)
+        // Projected point falls inside its slippy tile.
+        val tile = TileLogic.latLngToTile(28.6139, 77.2090, 15)
+        assertEquals(tile.x, (x / 256).toInt())
+        assertEquals(tile.y, (y / 256).toInt())
+
+        val visible = TileLogic.visibleTiles(28.6139, 77.2090, 15, 800.0, 600.0)
+        assertTrue(visible.isNotEmpty())
+        assertTrue(visible.any { it.coord == tile }) // centre tile is drawn
+        assertTrue(visible.all { it.coord.zoom == 15 })
+        // Every tile corner is within one tile of the viewport edges.
+        assertTrue(visible.all { it.leftPx > -256.0 && it.leftPx < 800.0 })
+        assertTrue(visible.all { it.topPx > -256.0 && it.topPx < 600.0 })
+        // Degenerate viewports / invalid centres draw nothing, never crash.
+        assertTrue(TileLogic.visibleTiles(28.6, 77.2, 15, 0.0, 600.0).isEmpty())
+        assertTrue(TileLogic.visibleTiles(Double.NaN, 77.2, 15, 800.0, 600.0).isEmpty())
+        // Antimeridian: tiles wrap instead of running off the world.
+        val wrapped = TileLogic.visibleTiles(0.0, 179.999, 12, 1024.0, 512.0)
+        assertTrue(wrapped.all { it.coord.x in 0..4095 })
+        assertTrue(wrapped.any { it.coord.x == 0 })
+    }
+
+    @Test fun mapFallback_decisionLogic() {
+        // WebView death always falls back.
+        assertTrue(MapFallbackLogic.shouldShowFallback(true, 5, 0, false))
+        // One real tile means the map renders: never fall back.
+        assertFalse(MapFallbackLogic.shouldShowFallback(false, 1, 99, true))
+        // Still loading within the grace period: keep waiting.
+        assertFalse(MapFallbackLogic.shouldShowFallback(false, 0, 2, false))
+        // Repeated tile failures with none loaded: offline, fall back.
+        assertTrue(MapFallbackLogic.shouldShowFallback(
+            false, 0, MapFallbackLogic.TILE_FAILURES_BEFORE_FALLBACK, false))
+        // Grace period over with no tile at all: fall back.
+        assertTrue(MapFallbackLogic.shouldShowFallback(false, 0, 0, true))
+    }
+
+    @Test fun mapFallback_projectionCentresAndWraps() {
+        val centre = MapFallbackLogic.projectToViewport(
+            28.6139, 77.2090, 28.6139, 77.2090, 15, 800.0, 600.0)
+        assertEquals(400.0, centre.first, 1e-6)
+        assertEquals(300.0, centre.second, 1e-6)
+        // A point east/north of centre lands right/up of centre.
+        val ne = MapFallbackLogic.projectToViewport(
+            28.62, 77.22, 28.6139, 77.2090, 15, 800.0, 600.0)
+        assertTrue(ne.first > 400.0 && ne.second < 300.0)
+        // Across the antimeridian is a short hop east, not a world away.
+        val across = MapFallbackLogic.projectToViewport(
+            0.0, -179.999, 0.0, 179.999, 12, 800.0, 600.0)
+        assertTrue(across.first > 400.0 && across.first < 500.0)
+        assertEquals(TileLogic.MIN_MAP_ZOOM, TileLogic.clampZoom(3))
+        assertEquals(TileLogic.MAX_MAP_ZOOM, TileLogic.clampZoom(30))
+        assertEquals(15, TileLogic.clampZoom(15))
+    }
+
+    // ------------------------------------------------------------- update
+    @Test fun update_currentVersionIs120Code3() {
+        assertEquals(3, AppVersion.VERSION_CODE)
+        assertEquals("1.2.0", AppVersion.VERSION_NAME)
+    }
+
+    @Test fun update_parsesVersionJsonAndCompares() {
+        val newerCode = AppVersion.VERSION_CODE + 1
+        val info = UpdateLogic.parseVersionJson(
+            """{"versionCode": $newerCode, "versionName": "1.2.0", "apkUrl": "", "changelog": "Fall detection"}"""
+        )
+        assertEquals(newerCode, info?.versionCode)
+        assertEquals("1.2.0", info?.versionName)
         assertTrue(info!!.isNewerThanCurrent)
         // Empty apkUrl falls back to the GitHub releases page.
         assertEquals(AppVersion.RELEASES_URL, info.downloadUrl)

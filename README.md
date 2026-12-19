@@ -1,7 +1,7 @@
-# SafeNet — Native Android App (Real App, v1)
+# SafeNet — Native Android App (Real App, 1.2.0)
 
 Real native Android app for SafeNet. **Not a prototype, not a web wrapper, no demo mode.**
-Kotlin + Jetpack Compose, package `com.vaishnav.safenet`.
+Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.2.0 (versionCode 3).
 
 > Your voice. Your safety. Help on the way.
 
@@ -35,6 +35,23 @@ your guardians, settings and login stay as they are.
 
 ## What works in this build
 
+- **1.2.0 prototype UI + map**: refreshed Home with the in-app OpenStreetMap,
+  Iris control timeline, and a **hands-free setup checklist** that shows exactly
+  which setup steps are done (guardians, permissions, Guardian Mode, battery
+  unrestricted, full-screen alerts, plus optional accessibility triple-tap,
+  default assistant and SMS fallback).
+- **Fuzzy Hindi/English voice matching**: "madad", "help", "bachao" and safe
+  answers ("main theek hoon" / "I am safe") are recognised even when the speech
+  recogniser spells them differently ("maddad", "madat", "bachaao", "halp"),
+  in romanised Hindi, English and Devanagari (मदद / बचाओ / मैं ठीक हूँ).
+  "Not safe" / "theek nahi hoon" / ठीक नहीं हूँ are never read as safe.
+- **Fall → Iris takeover dispatch**: after a suspected fall, a 30-second
+  countdown asks "are you safe?"; a safe answer cancels, "madad" fires
+  immediately, and no answer means Iris takes over automatically and contacts
+  **all guardians in priority order**, cycling until one acknowledges —
+  acknowledgement stops further contacting.
+- **Triple-tap SOS**: three taps within 1.5 seconds (in-app target, and via the
+  optional accessibility service) trigger SOS without speaking.
 - **Opening animation**: SafeNet logo (S-arc), safety ring, name + slogan (~2 seconds), then login/home.
 - **Login**: Continue with Google (Supabase OAuth, returns via `com.vaishnav.safenet://login-callback`),
   Continue with phone OTP (wired to Supabase phone auth; shows an honest message until the SMS
@@ -82,18 +99,33 @@ your guardians, settings and login stay as they are.
 
 - **Phone OTP** needs the SMS provider (MSG91 + DLT) enabled in Supabase Phone provider.
   Until then the app says so clearly; Google + email testing login work.
-- **Automatic SMS/voice/push alerts** to guardians need the SMS provider, Firebase (FCM)
-  and Supabase Edge Functions. In v1, alert buttons send SMS/WhatsApp from the user's phone.
+- **Automatic SMS/voice/push alerts** to guardians need the SMS/telephony provider,
+  Firebase (FCM) and Supabase Edge Functions. Until that provider is connected,
+  Iris auto-call and server-sent SMS/voice alerts are **`provider_pending`**:
+  the dispatch sequence, audit timeline and escalation are real, but no
+  provider call is placed and the app never shows a fake "calling/connected"
+  state. What works today: direct SMS from the user's own phone during a
+  takeover **only** when both the Android SMS permission and the in-app
+  SMS-fallback consent are on (normal SMS charges apply, delivery is not
+  confirmed), otherwise a queued one-tap SMS intent, plus one-tap
+  call/WhatsApp/SMS fallback buttons.
 - **Guardian acknowledgement from their phones** needs guardian invite acceptance
   (sign up with the invited number) + push. Backend tables/policies already exist.
 - **Google login is in Testing mode**: only test users added in Google Cloud can sign in
   until the consent screen is published with a privacy policy.
 - **Evidence vault** is local-only and not yet encrypted cloud storage.
 - **Wake-phrase listening** uses the phone's speech-recognition service while the
-  visible monitoring notification is on. It may need internet, may beep, and
-  Android / the phone maker can stop background microphone access when the screen
-  locks or battery optimisation kills the service. It is a helpful extra, **not a
-  guaranteed always-on hotword**; the ring/pendant wearable is a future phase.
+  visible monitoring notification is on. On most phones that recogniser
+  **needs internet** (offline Hindi/English recognition depends on the
+  language packs installed on the phone), it may beep, and Android / the phone
+  maker can stop background microphone access **when the screen locks** or
+  battery optimisation kills the service — even with battery set to
+  Unrestricted, some makers (Xiaomi, Vivo, Oppo, Samsung) also need their
+  autostart / "allow background activity" setting for SafeNet. It is a helpful
+  extra, **not a guaranteed always-on hotword** like the built-in assistant;
+  test it on your own phone with the screen locked (voice test below), and
+  keep triple-tap / the SOS button / 112 as fallbacks. The ring/pendant
+  wearable is a future phase.
 - **Fall detection** is a heuristic (free-fall + impact + stillness), not a medical
   device. Drops that mimic that pattern can false-alarm — that is why there is a
   30-second "I am safe" countdown. A slow slide/faint may not be detected.
@@ -108,27 +140,98 @@ your guardians, settings and login stay as they are.
   for the browser/files app. SafeNet cannot update itself silently in this mode.
 - SafeNet supports the user and her circle; **it does not replace 112**.
 
-## Turn on the standout features (activation steps)
+## Exact setup steps (1.2.0 hands-free protection)
 
-1. **Permissions**: Home → "Grant location, mic & notification permission" → Allow all.
-2. **Map + offline area**: Home → your location card shows the OpenStreetMap.
-   Tap **Download current area** once on Wi-Fi; status shows tiles/MB cached.
-   Test offline: airplane mode → reopen Home → map still shows your area.
-   **Clear** removes the cache.
-3. **Iris dispatch**: add 2–3 guardians (Guardians tab, priority order), then start
-   Guardian Call → "Madad". The incident card lists the dispatch queue per guardian;
-   use Call / WhatsApp / SMS fallbacks and mark **No answer** / **Answered**.
-4. **Fall detection**: More → Privacy → turn on **Fall detection consent** →
-   **Start fall / wake-phrase monitoring** → confirm the notification is visible.
-   Safe test: do NOT drop your phone. The detector needs free-fall + hard impact +
-   stillness, so a gentle toss onto a bed may not trigger — that is expected.
-5. **Wake phrase**: More → Privacy → set your phrase (e.g. "SafeNet madad") →
-   Save → turn on **Voice trigger consent** → Start monitoring → say the phrase
-   near the phone. An L3 incident + dispatch should appear. If nothing happens,
-   check mic permission, internet (many recognisers need it), and that the
-   monitoring notification is still visible; some phones stop listening when locked.
-6. **Stop anytime**: notification **Stop monitoring**, or More → Stop monitoring.
-   Journey/incident monitoring also stops on "I reached safely" / stand-down.
+Do these in order. The **Hands-free setup** checklist on Home turns each step
+green as you finish it. Steps 1–6 are essential; 7–9 are optional extras.
+Menu names vary a little by phone maker — the Android Settings search bar
+(top of Settings) finds every screen named below.
+
+### 1. Add guardians first
+Circle tab → add at least 2–3 guardians with correct mobile numbers, in
+priority order (1 = contacted first). Iris contacts **all** of them in that
+order during a takeover and stops when one acknowledges.
+
+### 2. Permissions
+Home → **Grant location, mic & notification permission** → **Allow** each one:
+- **Location**: choose **Precise** and **While using the app** (monitoring runs
+  as a visible foreground service you start; SafeNet does not ask for
+  background location).
+- **Microphone**: Allow (Guardian Call answers + wake phrase).
+- **Notifications**: Allow (monitoring, fall countdown, lock-screen alerts).
+- **SMS** (optional, asked separately): only needed for direct SMS from your
+  phone during a takeover, together with the in-app SMS-fallback consent
+  (More → Privacy). Without both, SMS is queued as a one-tap send instead.
+
+### 3. Guardian Mode (voice trigger + fall detection)
+More → Privacy → set your trigger phrase (default "SafeNet madad") → Save →
+turn on **Voice trigger consent** and/or **Fall detection consent** →
+**Start fall / wake-phrase monitoring**. Confirm the visible SafeNet
+monitoring notification appears — if it is not visible, monitoring is not
+running. Consent alone does not arm protection; the service must be running.
+Stop anytime from the notification's **Stop monitoring** action or
+More → Stop monitoring. If you enabled Guardian Mode, it restarts after a
+reboot/app update only while a consent is still on.
+
+### 4. Battery unrestricted
+Android Settings → **Apps → SafeNet → Battery → Unrestricted**
+(some phones: App battery usage → Allow background usage → Unrestricted).
+The checklist's **Open** button jumps to this screen. On Xiaomi/Vivo/Oppo/
+Samsung phones, also allow **Autostart** / "allow background activity" for
+SafeNet if that option exists, or the maker may still kill monitoring.
+
+### 5. Full-screen / lock-screen alerts
+- Android Settings → **Apps → SafeNet → Notifications** → turn notifications
+  **on**, and set **Lock screen** to show SafeNet notifications.
+- Android 14+: Android Settings → **Apps → SafeNet → Full-screen
+  notifications** → **Allow**. Without this, the fall countdown / Guardian
+  Call screen may only appear as a heads-up notification over the lock screen
+  instead of opening full-screen. SafeNet never dismisses your secure lock;
+  the alert shows over it and you can answer without unlocking.
+
+### 6. Voice test (do this before relying on it)
+1. Start Guardian Mode (step 3), keep the phone near you, screen on.
+2. Say your phrase clearly: **"SafeNet madad"** (or मदद / बचाओ / "help").
+   A help phrase goes straight to takeover; a neutral phrase first asks
+   "Are you safe?" — answer **"main theek hoon"** (safe, stands down) or
+   **"madad"** (help). Silence also alerts your circle.
+3. Repeat with the **screen locked**, then once with **internet off**.
+   Note honestly what your phone does: many recognisers need internet, and
+   some phones stop listening when locked (see Honest limits). If locked/
+   offline voice fails on your phone, triple-tap (step 7) and the SOS button
+   are your reliable triggers.
+4. Fall test: do NOT drop your phone. The detector needs free-fall + hard
+   impact + stillness, so a gentle toss onto a bed may not trigger — that is
+   expected. When it does trigger, you get a 30-second countdown: tap or say
+   "I am safe" to cancel; no answer = Iris takeover dispatch to all guardians.
+
+### 7. Accessibility triple-tap (optional)
+Android Settings → **Accessibility → Installed apps → SafeNet** → turn it
+**On** → **Allow** on the confirmation screen. Then **triple-tap** (three
+quick taps within about 1.5 seconds) triggers SOS without speaking. The
+accessibility service is only for this trigger; turn it off in the same
+screen anytime. If SafeNet is not listed under Installed apps, that build
+does not include the accessibility service yet — use the in-app triple-tap
+target / SOS button instead.
+
+### 8. Default assistant (optional)
+Android Settings → **Apps → Default apps → Digital assistant app → SafeNet**
+(some phones: Settings → Apps → Choose default apps → Assist app). Then the
+phone's assistant gesture (usually long-press Home, or long-press Power on
+some phones) opens SafeNet instead of the built-in assistant. This replaces
+your current assistant for that gesture — switch back in the same screen
+anytime. If SafeNet is not offered as a choice, that build does not include
+the assistant role yet.
+
+### 9. Map + offline area, dispatch check
+- Home → your location card shows the OpenStreetMap. Tap **Download current
+  area** once on Wi-Fi; status shows tiles/MB cached. Test offline: airplane
+  mode → reopen Home → map still shows your area. **Clear** removes the cache.
+- Dispatch check with family only: Guardian Call → "Madad". The incident card
+  lists the dispatch queue per guardian in priority order; auto-call shows
+  **provider_pending** (honest — no provider call is placed yet). Use the
+  Call / WhatsApp / SMS fallbacks and mark **No answer** / **Answered**;
+  marking Answered stops further contacting.
 
 ## App updates
 
@@ -193,6 +296,16 @@ and Play App Signing certificate before public launch.
       and says what is on → Stop monitoring removes it
 - [ ] Say wake phrase near phone → L3 incident created (note if your phone
       needs internet / unlocked screen for recognition)
+- [ ] Hands-free setup checklist on Home: each finished step turns green;
+      battery Unrestricted + full-screen notifications allowed
+- [ ] Voice answers: "madad" / मदद / बचाओ → help; "main theek hoon" /
+      मैं ठीक हूँ → safe stand-down; "theek nahi hoon" → help, never safe
+- [ ] Triple-tap (3 taps within ~1.5 s) → SOS; accessibility service on/off
+      in Settings → Accessibility → Installed apps → SafeNet
+- [ ] Default assistant set to SafeNet → assistant gesture opens SafeNet
+      (or note that the option is not offered on this build/phone)
+- [ ] Fall countdown: "I am safe" cancels; no answer → Iris takeover
+      contacts all guardians in priority order; Answered stops the rest
 - [ ] More → Check for updates → "latest version" (or update dialog if newer)
 - [ ] Sign out → back to login, Call 112 still visible
 
@@ -207,10 +320,13 @@ app/src/main/java/com/vaishnav/safenet/
   data/SessionStore.kt     AndroidKeyStore-encrypted session storage
   data/LocalStore.kt       Offline-first local persistence + sync queue
   data/SupabaseClient.kt   Supabase Auth + PostgREST client (OkHttp)
-  domain/IncidentLogic.kt  L1–L4 escalation + Guardian Call + mobile validation rules
-  domain/StandoutLogic.kt  Pure logic: OSM tiles, fall detector, wake phrase,
-                           dispatch escalation, inline map HTML (unit-tested)
-  domain/UpdateLogic.kt    AppVersion constant + version.json parsing
+  domain/IncidentLogic.kt  L1–L4 escalation, Guardian Call, fuzzy Hindi/English/
+                           Devanagari voice answers, fall takeover decision,
+                           guardian dispatch sequence + ack-stop (unit-tested)
+  domain/StandoutLogic.kt  Pure logic: OSM tiles, fall detector, fuzzy wake
+                           phrase, dispatch escalation, inline map HTML
+  domain/HandsFreeLogic.kt Triple-tap detector + setup checklist status
+  domain/UpdateLogic.kt    AppVersion constant (1.2.0 / code 3) + version.json parsing
   data/TileCache.kt        Offline OSM tile cache (capped, user-initiated)
   data/DispatchManager.kt  Iris dispatch queue + incident_events audit sync
   data/IncidentCreator.kt  Shared incident path (UI / fall / wake phrase)

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SafeNet optional accessibility shortcut.
+
+  Deliberately minimal: SafeNet never reads screen content
+  (canRetrieveWindowContent=false), requests no window-content events,
+  and performs no gestures in other apps. It only shows its own floating
+  emergency handle/panel (TYPE_ACCESSIBILITY_OVERLAY) and, where the
+  device offers one, responds to the accessibility button.
+
+  Android does not give third-party apps global tap events, so the
+  "three-tap" SOS works on SafeNet's own floating handle, not anywhere
+  on the screen. The description below is what Android Settings shows
+  before the user enables the service (that enable is the consent).
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRequestAccessibilityButton"
+    android:canPerformGestures="false"
+    android:canRequestEnhancedWebAccessibility="false"
+    android:canRequestFilterKeyEvents="false"
+    android:canRequestTouchExplorationMode="false"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.vaishnav.safenet.MainActivity"
+    android:summary="@string/accessibility_service_summary" />

@@ -1,13 +1,23 @@
 package com.vaishnav.safenet.data
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
 import com.vaishnav.safenet.SafeNetApp
 import com.vaishnav.safenet.domain.DispatchLogic
 import com.vaishnav.safenet.domain.DispatchState
+import com.vaishnav.safenet.domain.GuardianContact
+import com.vaishnav.safenet.domain.GuardianContactLogic
+import com.vaishnav.safenet.domain.IncidentLogic
+import com.vaishnav.safenet.domain.SmsMode
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Iris auto-call dispatch queue.
+ * Iris auto-call dispatch queue + takeover contacting.
  *
  * On incident creation this builds the escalation plan in guardian priority
  * order (Iris auto-call -> fallback dial -> WhatsApp -> SMS -> no-answer ->
@@ -15,12 +25,37 @@ import java.util.UUID
  * signed in — records each step in Supabase `incident_events` (the audit
  * trail) via [SupabaseClient.insertRow].
  *
- * Honest limit: no telephony provider is connected yet, so the auto-call
- * step is PROVIDER_PENDING, never "calling/connected". Until a provider
- * (e.g. Exotel / MSG91 voice) + DLT registration is live, the working paths
- * are the one-tap dial / WhatsApp / SMS fallbacks from this phone.
+ * During an automatic takeover (fall expiry / wake phrase / Guardian Call
+ * silence) [requestDispatchToAllGuardians] contacts ALL guardians in
+ * priority sequence without waiting for the user: a `dispatch_requested`
+ * incident_event per guardian, an auto-call record that stays honestly
+ * `provider_pending`, and an SMS step that is either sent directly from
+ * this phone (SEND_SMS permission + in-app SMS consent both on) or queued
+ * as a one-tap sms: intent record.
+ *
+ * Honest limits:
+ * - No telephony provider is connected yet, so the auto-call step is
+ *   PROVIDER_PENDING, never "calling/connected". Until a provider (e.g.
+ *   Exotel / MSG91 voice) + DLT registration is live, no automatic voice
+ *   call is placed; the working paths are SMS from this phone and the
+ *   one-tap dial / WhatsApp fallbacks.
+ * - "sms_sent" means the message was handed to Android's SmsManager from
+ *   this phone (normal SMS charges apply). Delivery to the guardian's
+ *   handset is NOT confirmed.
+ * - A queued sms intent record is NOT sent. It waits in the offline queue
+ *   (kind "sms_intent") for a one-tap send from the SMS app.
  */
 object DispatchManager {
+
+    /** Outcome of one takeover contacting pass, for voice/notification text. */
+    data class DispatchOutcome(
+        val guardiansContacted: Int,
+        val smsSent: Int,
+        val smsQueued: Int,
+        val smsFailed: Int,
+        val autoCallProviderPending: Int,
+        val stoppedEarly: Boolean
+    )
 
     fun channelName(channel: com.vaishnav.safenet.domain.DispatchChannel): String = when (channel) {
         com.vaishnav.safenet.domain.DispatchChannel.IRIS_AUTO_CALL -> "iris_auto_call"
@@ -41,8 +76,14 @@ object DispatchManager {
         DispatchState.DONE -> "done"
     }
 
-    fun stateLabel(state: String): String =
-        DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
+    fun stateLabel(state: String): String = when (state) {
+        // Takeover SMS states (not part of the DispatchState plan enum).
+        "sms_sent" -> "SMS sent from this phone (delivery not confirmed)"
+        "sms_intent_queued" -> "SMS ready - one tap to send (not sent yet)"
+        "sms_failed" -> "SMS failed to send from this phone"
+        "sms_invalid_number" -> "SMS not sent - guardian number looks invalid"
+        else -> DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
+    }
 
     /** Create + persist the dispatch plan. Returns the records (may be empty). */
     fun createPlan(app: SafeNetApp, incident: Incident): List<DispatchRecord> {
@@ -83,25 +124,14 @@ object DispatchManager {
      * kind "dispatch_event", which the More-tab sync sends to the same table.
      */
     suspend fun syncPlan(app: SafeNetApp, incident: Incident, records: List<DispatchRecord>) {
-        val session = app.sessionStore.load()
         for (r in records) {
-            val event = JSONObject()
-                .put("incident_id", incident.id)
-                .put("event_type", "iris_dispatch_${r.state}")
-                .put(
-                    "message",
-                    "Iris dispatch #${r.priority} ${r.guardianName}: ${r.channel} -> ${r.state}" +
-                        if (r.state == "provider_pending")
-                            " (telephony provider not connected yet; no call placed)"
-                        else ""
-                )
-            if (session != null) event.put("actor_user_id", session.userId)
-            if (session == null) {
-                app.localStore.enqueue("dispatch_event", event)
-            } else {
-                val result = app.supabase.insertRow("incident_events", event)
-                if (result is ApiResult.Err) app.localStore.enqueue("dispatch_event", event)
-            }
+            auditEvent(
+                app, incident.id, "iris_dispatch_${r.state}",
+                "Iris dispatch #${r.priority} ${r.guardianName}: ${r.channel} -> ${r.state}" +
+                    if (r.state == "provider_pending")
+                        " (telephony provider not connected yet; no call placed)"
+                    else ""
+            )
         }
     }
 
@@ -113,12 +143,23 @@ object DispatchManager {
             "Iris dispatch #${record.priority} ${record.guardianName}: " +
                 "${record.channel} -> ${stateLabel(newState)}"
         )
+        auditEvent(
+            app, record.incidentId, "iris_dispatch_$newState",
+            "Iris dispatch #${record.priority} ${record.guardianName}: " +
+                "${record.channel} -> $newState"
+        )
+    }
+
+    /**
+     * One incident_events audit row: inserted now when signed in, otherwise
+     * queued offline as kind "dispatch_event" for the existing sync path.
+     */
+    suspend fun auditEvent(app: SafeNetApp, incidentId: String, eventType: String, message: String) {
         val session = app.sessionStore.load()
         val event = JSONObject()
-            .put("incident_id", record.incidentId)
-            .put("event_type", "iris_dispatch_$newState")
-            .put("message", "Iris dispatch #${record.priority} ${record.guardianName}: " +
-                "${record.channel} -> $newState")
+            .put("incident_id", incidentId)
+            .put("event_type", eventType)
+            .put("message", message)
         if (session != null) event.put("actor_user_id", session.userId)
         if (session == null) {
             app.localStore.enqueue("dispatch_event", event)
@@ -127,4 +168,265 @@ object DispatchManager {
             if (result is ApiResult.Err) app.localStore.enqueue("dispatch_event", event)
         }
     }
+
+    /**
+     * Iris takeover contacting pass: ALL guardians, priority sequence.
+     *
+     * Per guardian, in order: timeline "Iris is handling: location
+     * sending, contacting guardian N", a `dispatch_requested`
+     * incident_event (audit via [auditEvent]), the auto-call record kept
+     * `provider_pending`, and the SMS step (direct send or queued intent).
+     * SMS is idempotent across repeat cycles — a guardian whose SMS was
+     * already sent/queued is not re-SMSed; only the dispatch_requested
+     * audit repeats. Stops early if the incident is stood down / closed
+     * mid-sequence (ack/stand-down stops contacting).
+     */
+    suspend fun requestDispatchToAllGuardians(
+        app: SafeNetApp,
+        incident: Incident,
+        trigger: String,
+        fix: LocationFix?,
+        cycle: Int = 1
+    ): DispatchOutcome {
+        val store = app.localStore
+        if (store.dispatchRecords(incident.id).isEmpty()) createPlan(app, incident)
+
+        val fixAgeSeconds = fix?.let { (System.currentTimeMillis() - it.atMs) / 1_000L }
+        store.addTimeline(
+            incident.id,
+            GuardianContactLogic.timelineLocationSending(fix != null, fixAgeSeconds)
+        )
+
+        val sequence = GuardianContactLogic.buildSequence(
+            store.guardians().map { GuardianContact(it.id, it.name, it.phone, it.priority) }
+        )
+        if (sequence.isEmpty()) {
+            store.addTimeline(
+                incident.id,
+                "Iris is handling: no guardians in your circle to contact. " +
+                    "Location is still sending; call 112 if you can."
+            )
+            auditEvent(
+                app, incident.id, "dispatch_requested",
+                "dispatch_requested: no guardians in circle; nobody to contact."
+            )
+            return DispatchOutcome(0, 0, 0, 0, 0, stoppedEarly = false)
+        }
+
+        val smsMode = GuardianContactLogic.smsMode(
+            sendSmsPermissionGranted = ContextCompat.checkSelfPermission(
+                app, Manifest.permission.SEND_SMS
+            ) == PackageManager.PERMISSION_GRANTED,
+            smsFallbackConsent = store.smsFallbackConsent
+        )
+        val message = GuardianContactLogic.smsMessage(
+            userName = store.displayName,
+            trigger = trigger,
+            lat = fix?.lat,
+            lng = fix?.lng,
+            fixAgeSeconds = fixAgeSeconds,
+            incidentId = incident.id
+        )
+
+        var contacted = 0
+        var smsSent = 0
+        var smsQueued = 0
+        var smsFailed = 0
+        var providerPending = 0
+        var stoppedEarly = false
+
+        for ((index, guardian) in sequence.withIndex()) {
+            // Ack / stand-down stops contacting further guardians.
+            val current = store.incidentById(incident.id)
+            if (current == null || current.status == "stood_down" || current.status == "closed") {
+                stoppedEarly = true
+                store.addTimeline(
+                    incident.id,
+                    "Iris stopped contacting guardians: incident stood down."
+                )
+                break
+            }
+            val n = index + 1
+            contacted++
+            store.addTimeline(incident.id, GuardianContactLogic.timelineContacting(n, guardian.name))
+            auditEvent(
+                app, incident.id, "dispatch_requested",
+                GuardianContactLogic.dispatchRequestedMessage(n, guardian.name, smsMode, cycle)
+            )
+
+            val records = store.dispatchRecords(incident.id)
+                .filter { it.guardianId == guardian.guardianId }
+
+            // Auto-call: honestly provider_pending until a telephony
+            // provider is connected. Never shown as calling/connected.
+            val callRecord = records.firstOrNull { it.channel == "iris_auto_call" }
+            if (callRecord != null) {
+                if (callRecord.state != "provider_pending" &&
+                    callRecord.state != "acknowledged" && callRecord.state != "done"
+                ) {
+                    store.updateDispatchState(callRecord.id, "provider_pending")
+                }
+                providerPending++
+                if (cycle == 1) {
+                    store.addTimeline(
+                        incident.id,
+                        "Guardian $n (${guardian.name}): Iris auto-call provider pending - " +
+                            "no automatic call placed yet."
+                    )
+                }
+            }
+
+            // SMS step (idempotent across cycles).
+            val smsRecord = records.firstOrNull { it.channel == "sms" }
+            val smsAlreadyHandled = smsRecord != null &&
+                (smsRecord.state == "sms_sent" || smsRecord.state == "sms_intent_queued" ||
+                    smsRecord.state == "acknowledged" || smsRecord.state == "done")
+            if (!smsAlreadyHandled) {
+                when {
+                    !IncidentLogic.isValidIndianMobile(guardian.phone) -> {
+                        smsFailed++
+                        if (smsRecord != null) {
+                            store.updateDispatchState(smsRecord.id, "sms_invalid_number")
+                        }
+                        store.addTimeline(
+                            incident.id,
+                            "Guardian $n (${guardian.name}): SMS not sent - number looks invalid."
+                        )
+                        auditEvent(
+                            app, incident.id, "dispatch_sms_invalid_number",
+                            "Guardian $n (${guardian.name}): SMS skipped, invalid number."
+                        )
+                    }
+                    smsMode == SmsMode.DIRECT -> {
+                        val sent = sendSmsDirect(app, guardian.phone, message)
+                        if (sent) {
+                            smsSent++
+                            if (smsRecord != null) store.updateDispatchState(smsRecord.id, "sms_sent")
+                            store.addTimeline(
+                                incident.id,
+                                "Guardian $n (${guardian.name}): SMS sent from this phone " +
+                                    "with location link (delivery not confirmed)."
+                            )
+                            auditEvent(
+                                app, incident.id, "dispatch_sms_sent",
+                                "Guardian $n (${guardian.name}): SMS sent directly from " +
+                                    "user's phone with location link."
+                            )
+                        } else {
+                            smsFailed++
+                            if (smsRecord != null) store.updateDispatchState(smsRecord.id, "sms_failed")
+                            store.addTimeline(
+                                incident.id,
+                                "Guardian $n (${guardian.name}): SMS failed to send from this phone."
+                            )
+                            auditEvent(
+                                app, incident.id, "dispatch_sms_failed",
+                                "Guardian $n (${guardian.name}): direct SMS failed."
+                            )
+                        }
+                    }
+                    else -> {
+                        // No direct-send permission/consent: queue a one-tap
+                        // sms: intent record. It is NOT sent automatically.
+                        smsQueued++
+                        if (smsRecord != null) {
+                            store.updateDispatchState(smsRecord.id, "sms_intent_queued")
+                        }
+                        val payload = JSONObject()
+                            .put("incident_id", incident.id)
+                            .put("guardian_id", guardian.guardianId)
+                            .put("guardian_name", guardian.name)
+                            .put("phone", IncidentLogic.normalizeIndianMobile(guardian.phone))
+                            .put("message", message)
+                            .put(
+                                "sms_uri",
+                                "sms:${IncidentLogic.normalizeIndianMobile(guardian.phone)}" +
+                                    "?&body=${Uri.encode(message)}"
+                            )
+                        store.enqueue("sms_intent", payload)
+                        store.addTimeline(
+                            incident.id,
+                            "Guardian $n (${guardian.name}): SMS ready to send with one tap " +
+                                "(direct SMS permission/consent not given - not sent yet)."
+                        )
+                        auditEvent(
+                            app, incident.id, "dispatch_sms_intent_queued",
+                            "Guardian $n (${guardian.name}): SMS queued as one-tap intent; " +
+                                "direct-send permission/consent not given."
+                        )
+                    }
+                }
+            }
+
+            // Priority sequence pacing: guardians are contacted one after
+            // another, not in a single burst.
+            if (index < sequence.lastIndex) delay(GUARDIAN_SEQUENCE_DELAY_MS)
+        }
+
+        return DispatchOutcome(
+            guardiansContacted = contacted,
+            smsSent = smsSent,
+            smsQueued = smsQueued,
+            smsFailed = smsFailed,
+            autoCallProviderPending = providerPending,
+            stoppedEarly = stoppedEarly
+        )
+    }
+
+    /**
+     * Send one SMS via Android SmsManager. Returns true when handed to the
+     * telephony stack; delivery is not confirmed. Caller must already have
+     * checked SEND_SMS permission + consent.
+     */
+    private fun sendSmsDirect(app: SafeNetApp, rawPhone: String, message: String): Boolean {
+        return try {
+            val destination = IncidentLogic.normalizeIndianMobile(rawPhone)
+            val smsManager: SmsManager =
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    app.getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                } ?: return false
+            val parts = smsManager.divideMessage(message)
+            smsManager.sendMultipartTextMessage(destination, null, parts, null, null)
+            true
+        } catch (e: Exception) {
+            // SecurityException (permission revoked), no SIM, radio off, etc.
+            false
+        }
+    }
+
+    /**
+     * Guardian acknowledgement: mark that guardian's records acknowledged,
+     * timeline + audit. The takeover loop sees the ack and stops
+     * re-contacting; location keeps sending until stand-down.
+     */
+    suspend fun recordAcknowledgement(app: SafeNetApp, incidentId: String, guardianName: String) {
+        val records = app.localStore.dispatchRecords(incidentId)
+            .filter { guardianName.isBlank() || it.guardianName == guardianName }
+        records.forEach { app.localStore.updateDispatchState(it.id, "acknowledged") }
+        val who = guardianName.ifBlank { "A guardian" }
+        app.localStore.addTimeline(
+            incidentId,
+            "$who acknowledged. Iris stopped re-contacting; location still sending " +
+                "until you stand down."
+        )
+        auditEvent(app, incidentId, "dispatch_acknowledged", "$who acknowledged the incident.")
+    }
+
+    /**
+     * Stand-down: close every non-acknowledged dispatch record, timeline +
+     * audit. The service stops the takeover loop and location incident
+     * mode when it sees this (or drives it directly).
+     */
+    suspend fun standDownDispatch(app: SafeNetApp, incidentId: String, reason: String) {
+        app.localStore.dispatchRecords(incidentId)
+            .filter { it.state != "acknowledged" }
+            .forEach { app.localStore.updateDispatchState(it.id, "done") }
+        app.localStore.addTimeline(incidentId, "Iris takeover stood down: $reason")
+        auditEvent(app, incidentId, "dispatch_stood_down", "Iris takeover stood down: $reason")
+    }
+
+    private const val GUARDIAN_SEQUENCE_DELAY_MS = 1_500L
 }

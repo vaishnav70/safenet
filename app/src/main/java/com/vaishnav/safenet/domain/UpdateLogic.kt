@@ -11,8 +11,8 @@ package com.vaishnav.safenet.domain
  * In-App Updates instead (see README).
  */
 object AppVersion {
-    const val VERSION_CODE = 2
-    const val VERSION_NAME = "1.1.0"
+    const val VERSION_CODE = 3
+    const val VERSION_NAME = "1.2.0"
     const val VERSION_JSON_URL =
         "https://raw.githubusercontent.com/vaishnav70/safenet/main/version.json"
     const val RELEASES_URL = "https://github.com/vaishnav70/safenet/releases"

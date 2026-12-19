@@ -13,12 +13,45 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Background location is NOT requested in v1. Safe Journey uses a visible
-         foreground service started by the user, which is the consent-based path. -->
+    <!-- Fall countdown / Guardian Call full-screen alert over the lock
+         screen. Android 14+ grants this by default only to calling/alarm
+         apps; other users must allow it in Settings > Apps > SafeNet >
+         Full-screen notifications. The service checks
+         NotificationManager.canUseFullScreenIntent() and falls back to a
+         high-priority heads-up notification when it is not permitted. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Direct SMS to guardians during an automatic takeover ONLY, and
+         only when the user also turned on the in-app SMS-fallback consent
+         (LocalStore.smsFallbackConsent). Without both, SafeNet queues a
+         one-tap sms: intent record instead of sending. Normal SMS charges
+         apply; delivery is not confirmed. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Keeps the CPU awake during the 30s fall countdown and an active
+         takeover so the countdown/escalation timers fire with screen off.
+         Acquired with a timeout and released on stand-down. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Restart Guardian Mode after reboot ONLY if the user had explicitly
+         enabled it (LocalStore.guardianModeEnabled) with fall/voice
+         consent still on, or a takeover was in progress. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Lets the user exempt SafeNet from battery optimization so Guardian
+         Mode / fall detection are not killed in the background. Requested
+         only from an explicit user tap via JourneyService helper intents;
+         OEM autostart settings may still be needed (see service docs). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Background location is NOT requested in v1. Safe Journey / Guardian
+         Mode use a visible foreground service started by the user, which
+         is the consent-based path. CALL_PHONE is also not requested: Iris
+         auto-call is provider_pending until a telephony provider is live,
+         and dialling uses ACTION_DIAL (user taps call). -->
 
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- Text-to-speech engine discovery for Iris voice prompts. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -50,9 +83,60 @@
             </intent-filter>
         </activity>
 
+        <!-- Lock-screen Guardian Call / fall-countdown screen. Launched via
+             full-screen intent (where permitted) so the user can tap or say
+             "I am safe" / "Need help" without unlocking. It never dismisses
+             a secure keyguard; it shows over it. -->
+        <activity
+            android:name=".service.GuardianCallActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.SafeNet"
+            android:turnScreenOn="true" />
+
         <service
             android:name=".service.JourneyService"
             android:exported="false"
             android:foregroundServiceType="location|microphone" />
+
+        <!-- Restarts Guardian Mode / an in-progress takeover after reboot
+             or app update, only when the user had enabled it. Exported
+             because BOOT_COMPLETED is a system broadcast. -->
+        <receiver
+            android:name=".service.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- OPTIONAL accessibility emergency shortcut. Off until the user
+             enables it in Android Settings > Accessibility (that enable
+             is the consent; SafeNet cannot turn it on itself). Shows a
+             floating SafeNet handle/panel (tap = panel, three quick taps
+             = immediate Iris takeover) and responds to the accessibility
+             button where offered. canRetrieveWindowContent=false in the
+             config: it never reads screen content, performs no gestures,
+             and cannot control other apps. Android gives no global tap
+             events, so three-tap works on SafeNet's own handle only. -->
+        <service
+            android:name=".service.SafeNetAccessibilityService"
+            android:description="@string/accessibility_service_description"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/safenet_accessibility_service" />
+        </service>
     </application>
 </manifest>

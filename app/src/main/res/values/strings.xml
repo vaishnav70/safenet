@@ -1,4 +1,16 @@
 <resources>
     <string name="app_name">SafeNet</string>
     <string name="slogan">Your voice. Your safety. Help on the way.</string>
+
+    <!-- Optional accessibility emergency shortcut (Settings > Accessibility).
+         Shown by Android before the user enables it; enabling is the consent. -->
+    <string name="accessibility_service_label">SafeNet emergency shortcut</string>
+    <string name="accessibility_service_summary">Floating SafeNet handle: tap for Call 112 / Guardian Call / stand down, three quick taps for immediate help. Never reads your screen.</string>
+    <string name="accessibility_service_description">Optional emergency shortcut. SafeNet shows a small floating handle over other apps: tap it for the emergency panel (Call 112, Need help now, Guardian Call, I am safe / stand down), or tap it three times quickly to start an Iris takeover immediately. The accessibility button, where your phone offers one, also opens the panel. SafeNet never reads your screen content (window-content access is off), cannot control other apps, and performs no gestures. Android does not let SafeNet detect taps anywhere on the screen, so three-tap works on the SafeNet handle only. Turn this off anytime in Accessibility settings.</string>
+
+    <!-- Lock-screen Guardian Call screen -->
+    <string name="guardian_call_title">Guardian Call</string>
+    <string name="guardian_call_i_am_safe">I am safe</string>
+    <string name="guardian_call_need_help">Need help</string>
+    <string name="guardian_call_call_112">Call 112</string>
 </resources>

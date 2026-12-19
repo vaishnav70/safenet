@@ -1,34 +1,108 @@
 package com.vaishnav.safenet.ui
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.vaishnav.safenet.data.LocationFix
 import com.vaishnav.safenet.data.SafetyZone
 import com.vaishnav.safenet.data.TileCache
+import com.vaishnav.safenet.domain.MapFallbackLogic
 import com.vaishnav.safenet.domain.MapHtml
 import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.MapZone
 import com.vaishnav.safenet.domain.TileLogic
 import java.io.FileInputStream
+import java.util.Locale
+import kotlinx.coroutines.delay
+
+private val MapTeal = Color(0xFF0D9488)
+private val MapDarkTeal = Color(0xFF0B5563)
+private val MapBackground = Color(0xFFE8F0EE)
+private val MapTrailRed = Color(0xFFE11D48)
+private val MapSafeGreen = Color(0xFF16A34A)
+
+/** JS -> Compose events from the inline map (tile results, pinch zoom). */
+private class MapBridge(
+    private val onTileResult: (Boolean) -> Unit,
+    private val onZoomChanged: (Int) -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun onTileResult(loaded: Boolean) {
+        mainHandler.post { onTileResult(loaded) }
+    }
+
+    @JavascriptInterface
+    fun onZoomChanged(zoom: Int) {
+        mainHandler.post { onZoomChanged(zoom) }
+    }
+}
 
 /**
- * In-app OpenStreetMap (no paid keys, no Google Maps SDK): a WebView running
- * the inline Leaflet-equivalent HTML from [MapHtml]. Tile requests are
- * intercepted and served from the offline [TileCache] when present, so a
- * downloaded area works without network; otherwise tiles load online.
- * Only tile.openstreetmap.org is allowed — everything else is blocked.
+ * In-app OpenStreetMap (no paid keys, no Google Maps SDK, no CDN): a
+ * WebView running the inline slippy-map HTML from [MapHtml]. Tile
+ * requests are intercepted and served from the offline [TileCache] when
+ * present, so a downloaded area works without network; otherwise tiles
+ * load online. Only tile.openstreetmap.org is allowed.
+ *
+ * Reliability: tile load/error events come back over a JS bridge. If the
+ * WebView dies or no tile ever arrives (offline, nothing cached), the
+ * map swaps to [SafeNetMapCanvas] — grid, trail, zones, safe points and
+ * your position still render — with a Retry button, instead of leaving
+ * a blank box. Native +/- and centre buttons sit above both renderers;
+ * pinch zoom inside the WebView syncs back into the same zoom state.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -36,65 +110,429 @@ fun SafeNetMap(
     fix: LocationFix,
     trail: List<LocationFix>,
     zones: List<SafetyZone>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    safePoints: List<MapPoint> = emptyList(),
+    /**
+     * Fixed map height for cards (Home uses a prominent 380dp). Pass null
+     * for the full-screen map, where the caller sizes it with weight /
+     * fillMaxSize through [modifier] instead.
+     */
+    mapHeight: Dp? = 340.dp
 ) {
     val context = LocalContext.current
     val tileCache = remember { TileCache(context) }
+
+    var zoom by remember { mutableIntStateOf(TileLogic.DEFAULT_MAP_ZOOM) }
+    var tilesLoaded by remember { mutableIntStateOf(0) }
+    var tilesFailed by remember { mutableIntStateOf(0) }
+    var webViewFailed by remember { mutableStateOf(false) }
+    var waitedLongEnough by remember { mutableStateOf(false) }
+    var retryKey by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
     // Rebuild only when the centre moves meaningfully or overlays change,
-    // so panning/zooming in the WebView is not reset on every GPS tick.
-    val centreKey = "${"%.3f".format(fix.lat)},${"%.3f".format(fix.lng)}"
-    val html = remember(centreKey, trail.size, zones.size) {
+    // so panning/pinching in the WebView is not reset on every GPS tick.
+    // Zoom is read (not a key): +/- and pinch drive the live page via JS
+    // and only seed the next rebuild (retry / recentre on a new fix).
+    val centreKey = String.format(Locale.US, "%.4f,%.4f", fix.lat, fix.lng)
+    val html = remember(centreKey, trail, zones, safePoints, retryKey) {
         MapHtml.build(
             centreLat = fix.lat,
             centreLng = fix.lng,
-            zoom = 15,
+            zoom = zoom,
             trail = trail.map { MapPoint(it.lat, it.lng) },
-            zones = zones.map { MapZone(it.lat, it.lng, it.radiusMeters, it.name) }
+            zones = zones.map { MapZone(it.lat, it.lng, it.radiusMeters, it.name) },
+            safePoints = safePoints,
+            accuracyMeters = fix.accuracyMeters.toDouble()
         )
     }
-    AndroidView(
-        modifier = modifier.fillMaxWidth().height(300.dp),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = false
-                settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
-                settings.setSupportZoom(false)
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val url = request?.url ?: return null
-                        if (url.host != "tile.openstreetmap.org") {
-                            // Block everything that is not an OSM tile.
-                            return WebResourceResponse(
-                                "text/plain", "UTF-8", 403, "Blocked",
-                                emptyMap(), "".byteInputStream()
-                            )
+    val loadKey = "$retryKey|${html.hashCode()}"
+
+    // Grace period for slow networks before declaring "no tiles".
+    LaunchedEffect(retryKey) {
+        delay(8_000)
+        waitedLongEnough = true
+    }
+
+    val showFallback = MapFallbackLogic.shouldShowFallback(
+        webViewFailed = webViewFailed,
+        tilesLoaded = tilesLoaded,
+        tilesFailed = tilesFailed,
+        waitedLongEnough = waitedLongEnough
+    )
+
+    fun changeZoom(delta: Int) {
+        zoom = TileLogic.clampZoom(zoom + delta)
+        webViewRef?.evaluateJavascript(
+            "window.__safenetSetZoom && window.__safenetSetZoom($zoom)", null
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (mapHeight != null) Modifier.height(mapHeight)
+                else Modifier.fillMaxHeight()
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, GlassBorderStrong, RoundedCornerShape(20.dp))
+            .background(MapBackground)
+    ) {
+        if (showFallback) {
+            SafeNetMapCanvas(
+                fix = fix,
+                trail = trail,
+                zones = zones,
+                safePoints = safePoints,
+                zoom = zoom,
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.94f))
+                    .border(1.dp, Color(0xFFB9D6D0), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "Offline view — map tiles unavailable",
+                    fontWeight = FontWeight.Bold,
+                    color = MapDarkTeal,
+                    fontSize = 13.sp
+                )
+                Text(
+                    "You, your trail, zones and safe points are still shown. " +
+                        "Download this area while online for offline tiles.",
+                    fontSize = 12.sp,
+                    color = Color(0xFF444444)
+                )
+                Button(onClick = {
+                    tilesLoaded = 0
+                    tilesFailed = 0
+                    webViewFailed = false
+                    waitedLongEnough = false
+                    retryKey++
+                }) { Text("Retry map") }
+            }
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        webViewRef = this
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = false
+                        settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                        settings.loadsImagesAutomatically = true
+                        settings.blockNetworkImage = false
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = false
+                        settings.setSupportZoom(false) // pinch handled in JS
+                        settings.builtInZoomControls = false
+                        settings.displayZoomControls = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        // OSM tile policy: identify the app. The default
+                        // WebView UA does not, and tile servers may refuse it.
+                        settings.userAgentString =
+                            "SafeNet-Android/1.0 (women-safety app; in-app OSM map)"
+                        addJavascriptInterface(
+                            MapBridge(
+                                onTileResult = { loaded ->
+                                    if (loaded) tilesLoaded++ else tilesFailed++
+                                },
+                                onZoomChanged = { z -> zoom = TileLogic.clampZoom(z) }
+                            ),
+                            "SafeNetMapBridge"
+                        )
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val url = request?.url ?: return null
+                                if (url.host != "tile.openstreetmap.org") {
+                                    // Block everything that is not an OSM tile.
+                                    return WebResourceResponse(
+                                        "text/plain", "UTF-8", 403, "Blocked",
+                                        emptyMap(), "".byteInputStream()
+                                    )
+                                }
+                                val tile = TileLogic.parseTilePath(url.path ?: "")
+                                    ?: return WebResourceResponse(
+                                        "text/plain", "UTF-8", 403, "Blocked",
+                                        emptyMap(), "".byteInputStream()
+                                    )
+                                // Offline cached tile serving (preserved).
+                                val cached = tileCache.cachedFile(tile) ?: return null
+                                return try {
+                                    WebResourceResponse(
+                                        "image/png", null, 200, "OK",
+                                        mapOf("Cache-Control" to "public, max-age=604800"),
+                                        FileInputStream(cached)
+                                    )
+                                } catch (e: Exception) {
+                                    null // fall through to the network tile
+                                }
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean = true // never navigate away from the map
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                // Tile subresource errors are counted via the
+                                // JS bridge; only a main-frame failure (or a
+                                // dead render process) forces the fallback.
+                                if (request?.isForMainFrame == true) webViewFailed = true
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                webViewFailed = true
+                                return true
+                            }
                         }
-                        val tile = TileLogic.parseTilePath(url.path ?: "")
-                            ?: return null
-                        val cached = tileCache.cachedFile(tile) ?: return null
-                        return WebResourceResponse(
-                            "image/png", null, FileInputStream(cached)
+                    }
+                },
+                update = { webView ->
+                    webViewRef = webView
+                    if (webView.tag != loadKey) {
+                        webView.tag = loadKey
+                        webView.loadDataWithBaseURL(
+                            "https://tile.openstreetmap.org/", html,
+                            "text/html", "UTF-8", null
                         )
                     }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean = true // never navigate away from the map
+                },
+                onRelease = { webView ->
+                    if (webViewRef === webView) webViewRef = null
+                    webView.removeJavascriptInterface("SafeNetMapBridge")
+                    webView.stopLoading()
+                    webView.destroy()
                 }
-            }
-        },
-        update = { webView ->
-            if (webView.tag != html) {
-                webView.tag = html
-                webView.loadDataWithBaseURL(
-                    "https://tile.openstreetmap.org/", html, "text/html", "UTF-8", null
+            )
+            if (tilesLoaded > 0) {
+                // Dark glass live chip, matching the prototype cards.
+                Text(
+                    "● Live map · OpenStreetMap",
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(NavyDeep.copy(alpha = 0.82f))
+                        .border(1.dp, GlassLine, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Mint
+                )
+            } else {
+                Text(
+                    if (tilesFailed > 0) "Map tiles not loading…" else "Loading map…",
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.92f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    fontSize = 12.sp,
+                    color = Color(0xFF555555)
                 )
             }
         }
-    )
+
+        // Native controls above both the WebView and the canvas fallback.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MapControlButton("+", "Zoom in") { changeZoom(+1) }
+            MapControlButton("−", "Zoom out") { changeZoom(-1) }
+            MapControlButton("◎", "Centre on me") {
+                webViewRef?.evaluateJavascript(
+                    "window.__safenetRecentre && window.__safenetRecentre()", null
+                )
+            }
+        }
+        Text(
+            "Zoom $zoom",
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.White.copy(alpha = 0.85f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            fontSize = 10.sp,
+            color = Color(0xFF333333)
+        )
+    }
+}
+
+@Composable
+private fun MapControlButton(label: String, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.95f))
+            .border(1.dp, MapTeal.copy(alpha = 0.45f), CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MapDarkTeal)
+    }
+}
+
+/**
+ * Native fallback map, drawn with Compose Canvas when tiles cannot load.
+ * Same Web-Mercator projection as the tile map ([MapFallbackLogic]), so
+ * the grid, trail, zone circles, safe points and centre marker stay in
+ * the right places relative to each other at the current zoom.
+ */
+@Composable
+fun SafeNetMapCanvas(
+    fix: LocationFix,
+    trail: List<LocationFix>,
+    zones: List<SafetyZone>,
+    modifier: Modifier = Modifier,
+    safePoints: List<MapPoint> = emptyList(),
+    zoom: Int = TileLogic.DEFAULT_MAP_ZOOM
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val safeZoom = TileLogic.clampZoom(zoom)
+    Box(modifier = modifier.background(MapBackground)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width.toDouble()
+            val h = size.height.toDouble()
+            if (w <= 0 || h <= 0) return@Canvas
+            val metersPerPixel = TileLogic.metersPerPixel(fix.lat, safeZoom)
+
+            fun project(lat: Double, lng: Double): Offset {
+                val (x, y) = MapFallbackLogic.projectToViewport(
+                    lat, lng, fix.lat, fix.lng, safeZoom, w, h
+                )
+                return Offset(x.toFloat(), y.toFloat())
+            }
+            val label: (String, Offset, Color, Boolean) -> Unit = { text, at, color, bold ->
+                if (text.isNotBlank()) drawText(
+                    textMeasurer = textMeasurer,
+                    text = text,
+                    topLeft = at,
+                    style = TextStyle(
+                        color = color,
+                        fontSize = 11.sp,
+                        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal
+                    )
+                )
+            }
+
+            // Tile-boundary grid (256px tiles) over a finer 64px grid.
+            val (centreWorldX, centreWorldY) =
+                TileLogic.projectToWorldPx(fix.lat, fix.lng, safeZoom)
+            val originX = centreWorldX - w / 2.0
+            val originY = centreWorldY - h / 2.0
+            var gx = ((64.0 - originX.mod(64.0)) % 64.0).toFloat()
+            while (gx < size.width) {
+                drawLine(Color.White.copy(alpha = 0.55f), Offset(gx, 0f), Offset(gx, size.height), 1f)
+                gx += 64f
+            }
+            var gy = ((64.0 - originY.mod(64.0)) % 64.0).toFloat()
+            while (gy < size.height) {
+                drawLine(Color.White.copy(alpha = 0.55f), Offset(0f, gy), Offset(size.width, gy), 1f)
+                gy += 64f
+            }
+            gx = ((256.0 - originX.mod(256.0)) % 256.0).toFloat()
+            while (gx < size.width) {
+                drawLine(Color(0xFFC4DAD4), Offset(gx, 0f), Offset(gx, size.height), 2f)
+                gx += 256f
+            }
+            gy = ((256.0 - originY.mod(256.0)) % 256.0).toFloat()
+            while (gy < size.height) {
+                drawLine(Color(0xFFC4DAD4), Offset(0f, gy), Offset(size.width, gy), 2f)
+                gy += 256f
+            }
+
+            // Safety zones.
+            zones.filter { TileLogic.isValidLatLng(it.lat, it.lng) }.forEach { zone ->
+                val centre = project(zone.lat, zone.lng)
+                val radius = (zone.radiusMeters / metersPerPixel).toFloat().coerceAtLeast(8f)
+                drawCircle(MapTeal.copy(alpha = 0.15f), radius, centre)
+                drawCircle(MapTeal, radius, centre, style = Stroke(width = 2f))
+                label(zone.name, centre + Offset(6f, -18f), MapDarkTeal, false)
+            }
+
+            // Trail.
+            val trailPoints = trail
+                .filter { TileLogic.isValidLatLng(it.lat, it.lng) }
+                .map { project(it.lat, it.lng) }
+            if (trailPoints.size > 1) {
+                val path = Path().apply {
+                    moveTo(trailPoints.first().x, trailPoints.first().y)
+                    trailPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                drawPath(path, MapTrailRed, style = Stroke(width = 4f, cap = StrokeCap.Round))
+            }
+            trailPoints.forEach { drawCircle(MapTrailRed, 3.5f, it) }
+
+            // Safe points.
+            safePoints.filter { TileLogic.isValidLatLng(it.lat, it.lng) }.forEach { point ->
+                val centre = project(point.lat, point.lng)
+                drawCircle(MapSafeGreen, 11f, centre)
+                drawCircle(Color.White, 11f, centre, style = Stroke(width = 2.5f))
+                val tick = Path().apply {
+                    moveTo(centre.x - 5f, centre.y)
+                    lineTo(centre.x - 1.5f, centre.y + 4f)
+                    lineTo(centre.x + 5f, centre.y - 4f)
+                }
+                drawPath(tick, Color.White, style = Stroke(width = 2.5f, cap = StrokeCap.Round))
+                label(
+                    point.label.ifBlank { "Safe point" },
+                    centre + Offset(14f, -7f),
+                    Color(0xFF14532D), false
+                )
+            }
+
+            // You: accuracy circle, halo, centre dot, label.
+            val me = project(fix.lat, fix.lng)
+            if (fix.accuracyMeters > 0f) {
+                val accuracyRadius = (fix.accuracyMeters / metersPerPixel)
+                    .toFloat().coerceIn(12f, 180f)
+                drawCircle(Color(0xFF2563EB).copy(alpha = 0.12f), accuracyRadius, me)
+                drawCircle(
+                    Color(0xFF2563EB).copy(alpha = 0.5f), accuracyRadius, me,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+            drawCircle(MapTeal.copy(alpha = 0.25f), 18f, me)
+            drawCircle(MapTeal, 8f, me)
+            drawCircle(Color.White, 8f, me, style = Stroke(width = 2.5f))
+            label("You", me + Offset(13f, -8f), MapDarkTeal, true)
+            label("N ↑", Offset(size.width - 34f, size.height - 30f), MapDarkTeal, true)
+        }
+        Text(
+            "© OpenStreetMap contributors",
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .background(Color.White.copy(alpha = 0.85f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            fontSize = 10.sp,
+            color = Color(0xFF333333)
+        )
+    }
 }

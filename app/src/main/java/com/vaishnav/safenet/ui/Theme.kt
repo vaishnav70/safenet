@@ -1,58 +1,117 @@
 package com.vaishnav.safenet.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 
-val Teal = Color(0xFF0E7C7B)
-val TealDark = Color(0xFF0A5E5D)
-val TealSoft = Color(0xFFE3F2F1)
-val Ink = Color(0xFF12312F)
-val Danger = Color(0xFFC62828)
-val Amber = Color(0xFFEF8F00)
+// SafeNet prototype palette: dark navy gradient + glass cards + teal/mint.
+val NavyDeep = Color(0xFF071A30)
+val NavyMid = Color(0xFF0A2440)
+val NavyTeal = Color(0xFF06202B)
+val Teal = Color(0xFF14B8A6)
+val TealDark = Color(0xFF0F766E)
+val TealSoft = Color(0xFF123B3D)
+val Mint = Color(0xFF5EEAD4)
+val Ink = Color(0xFFEEF6FB)
+val Muted = Color(0xFFA9C2D4)
+val Danger = Color(0xFFF04438)
+val Amber = Color(0xFFFDB022)
 
-private val LightColors = lightColorScheme(
-    primary = Teal, onPrimary = Color.White,
-    primaryContainer = TealSoft, onPrimaryContainer = Ink,
-    secondary = TealDark, background = Color(0xFFF7FAFA),
-    surface = Color.White, onSurface = Ink, onBackground = Ink,
-    error = Danger
+/** Glass card fill (white ~10%) and hairline (white ~16%) from the prototype. */
+val GlassFill = Color.White.copy(alpha = 0.10f)
+val GlassFillStrong = Color.White.copy(alpha = 0.13f)
+val GlassLine = Color.White.copy(alpha = 0.16f)
+/** Stronger hairline for hero / map cards that must read over the gradient. */
+val GlassBorderStrong = Mint.copy(alpha = 0.45f)
+/** Soft danger / amber fills for alert chips and countdown cards. */
+val DangerSoft = Danger.copy(alpha = 0.18f)
+val AmberSoft = Amber.copy(alpha = 0.18f)
+/** Teal accent gradient for primary action surfaces. */
+val TealGradient = listOf(Teal, TealDark)
+/** Hero gradient stops (slightly lifted navy into teal-navy). */
+val HeroGradient = listOf(NavyMid, NavyTeal)
+
+/** Prototype corner radii: soft glass cards, pill chips. */
+val SafeNetShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF4FC3C0), onPrimary = Color(0xFF062B2A),
-    primaryContainer = Color(0xFF0E3B3A), onPrimaryContainer = Color(0xFFD7F0EE),
-    background = Color(0xFF0C1716), surface = Color(0xFF132120),
-    onSurface = Color(0xFFE6F2F1), onBackground = Color(0xFFE6F2F1),
-    error = Color(0xFFFF8A80)
+
+/** Vertical navy gradient stops used behind every screen. */
+val SafeNetGradient = listOf(NavyDeep, NavyMid, NavyTeal)
+
+private val PrototypeColors = darkColorScheme(
+    primary = Teal,
+    onPrimary = Color.White,
+    primaryContainer = TealDark,
+    onPrimaryContainer = Ink,
+    secondary = Mint,
+    onSecondary = NavyDeep,
+    secondaryContainer = Color(0xFF134E4A),
+    onSecondaryContainer = Mint,
+    tertiary = Amber,
+    onTertiary = NavyDeep,
+    background = NavyDeep,
+    onBackground = Ink,
+    // Solid glass-tinted surface so dialogs/menus stay readable over the gradient.
+    surface = Color(0xFF0D2A44),
+    onSurface = Ink,
+    surfaceVariant = Color(0xFF12314D),
+    onSurfaceVariant = Muted,
+    surfaceTint = Teal,
+    outline = GlassLine,
+    outlineVariant = Color.White.copy(alpha = 0.10f),
+    error = Danger,
+    onError = Color.White,
+    errorContainer = Color(0xFF5A1A16),
+    onErrorContainer = Color(0xFFFFDAD6),
+    scrim = Color.Black.copy(alpha = 0.62f)
 )
+
 private val HighContrastColors = lightColorScheme(
     primary = Color(0xFF004D4C), onPrimary = Color.White,
     primaryContainer = Color.White, onPrimaryContainer = Color.Black,
+    secondary = Color(0xFF004D4C), onSecondary = Color.White,
     background = Color.White, surface = Color.White,
-    onSurface = Color.Black, onBackground = Color.Black, error = Color(0xFFB71C1C)
+    surfaceVariant = Color.White, onSurfaceVariant = Color.Black,
+    onSurface = Color.Black, onBackground = Color.Black,
+    outline = Color.Black, error = Color(0xFFB71C1C), onError = Color.White
 )
 
 @Composable
 fun SafeNetTheme(largeText: Boolean, highContrast: Boolean, content: @Composable () -> Unit) {
-    val colors = when {
-        highContrast -> HighContrastColors
-        isSystemInDarkTheme() -> DarkColors
-        else -> LightColors
-    }
+    // Default look is the prototype dark-glass theme regardless of system
+    // setting; high contrast remains an explicit accessibility override.
+    val colors = if (highContrast) HighContrastColors else PrototypeColors
     val scale = if (largeText) 1.25f else 1f
     val base = Typography()
     fun TextStyle.scaled() = copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)
     val typography = Typography(
-        displaySmall = base.displaySmall.scaled(), headlineMedium = base.headlineMedium.scaled(),
-        headlineSmall = base.headlineSmall.scaled(), titleLarge = base.titleLarge.scaled(),
-        titleMedium = base.titleMedium.scaled(), bodyLarge = base.bodyLarge.scaled(),
-        bodyMedium = base.bodyMedium.scaled(), labelLarge = base.labelLarge.scaled()
+        displayLarge = base.displayLarge.scaled(),
+        displayMedium = base.displayMedium.scaled(),
+        displaySmall = base.displaySmall.scaled(),
+        headlineLarge = base.headlineLarge.scaled(),
+        headlineMedium = base.headlineMedium.scaled(),
+        headlineSmall = base.headlineSmall.scaled(),
+        titleLarge = base.titleLarge.scaled(),
+        titleMedium = base.titleMedium.scaled(),
+        titleSmall = base.titleSmall.scaled(),
+        bodyLarge = base.bodyLarge.scaled(),
+        bodyMedium = base.bodyMedium.scaled(),
+        bodySmall = base.bodySmall.scaled(),
+        labelLarge = base.labelLarge.scaled(),
+        labelMedium = base.labelMedium.scaled(),
+        labelSmall = base.labelSmall.scaled()
     )
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = colors, typography = typography, shapes = SafeNetShapes, content = content)
 }

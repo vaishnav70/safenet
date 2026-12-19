@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 1.1.0: in-app OpenStreetMap with offline area download, Iris dispatch queue (auto-call sequence with provider-pending honesty), fall detection with I-am-safe countdown, wake-phrase monitoring, continuous location sync, and in-app update check with direct APK download. No Android Studio needed.",
-  "versionCode": 2,
-  "versionName": "1.1.0"
+  "changelog": "SafeNet 1.2.0: prototype UI refresh with in-app map, fuzzy Hindi/English voice matching (madad / help / bachao, Devanagari and safe answers), fall detection with Iris takeover dispatch to all guardians in priority order, triple-tap and accessibility triggers, and a hands-free setup checklist (permissions, Guardian Mode, battery unrestricted, full-screen alerts). Iris auto-call and automatic SMS/voice alerts remain provider_pending until the telephony/SMS provider is connected; wake-phrase listening may need internet and can be stopped by Android when the screen locks.",
+  "versionCode": 3,
+  "versionName": "1.2.0"
 }

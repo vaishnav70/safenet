@@ -33,6 +33,25 @@ class LocalStore(context: Context) {
     var fallDetectionConsent: Boolean
         get() = prefs.getBoolean("fall_consent", false)
         set(v) = prefs.edit().putBoolean("fall_consent", v).apply()
+    /**
+     * Guardian Mode: the user explicitly turned on hands-free monitoring
+     * (fall and/or wake phrase) in the visible foreground service. This is
+     * the ONLY flag that lets the boot receiver restart monitoring after a
+     * reboot / app update; it is cleared when the user stops monitoring.
+     */
+    var guardianModeEnabled: Boolean
+        get() = prefs.getBoolean("guardian_mode_enabled", false)
+        set(v) = prefs.edit().putBoolean("guardian_mode_enabled", v).apply()
+    /**
+     * Direct-SMS consent (off by default). Even with the Android SEND_SMS
+     * permission granted, SafeNet sends SMS directly to guardians during a
+     * takeover only when this toggle is also on; otherwise it queues a
+     * one-tap sms: intent record. See JourneyService.CONSENT_SMS_TEXT for
+     * the exact wording the UI must show before turning this on.
+     */
+    var smsFallbackConsent: Boolean
+        get() = prefs.getBoolean("sms_fallback_consent", false)
+        set(v) = prefs.edit().putBoolean("sms_fallback_consent", v).apply()
 
     // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
     /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */
@@ -43,6 +62,18 @@ class LocalStore(context: Context) {
     var lastAutoTrigger: String
         get() = prefs.getString("last_auto_trigger", "") ?: ""
         set(v) = prefs.edit().putString("last_auto_trigger", v).apply()
+    /**
+     * Incident Iris is currently handling automatically (fall expiry /
+     * wake phrase / Guardian Call silence), or "" when no takeover is
+     * active. Persisted so a process death or reboot can resume the
+     * takeover instead of silently dropping it. Cleared on stand-down.
+     */
+    var takeoverIncidentId: String
+        get() = prefs.getString("takeover_incident_id", "") ?: ""
+        set(v) = prefs.edit().putString("takeover_incident_id", v).apply()
+    var takeoverStartedAtMs: Long
+        get() = prefs.getLong("takeover_started_at", 0L)
+        set(v) = prefs.edit().putLong("takeover_started_at", v).apply()
 
     // ---- Iris dispatch records ----
     fun dispatchRecords(incidentId: String): List<DispatchRecord> =
@@ -141,6 +172,13 @@ class LocalStore(context: Context) {
             it.optString("trigger", "manual"), it.getLong("started"),
             if (it.isNull("reason")) null else it.optString("reason"))
     }.sortedByDescending { it.startedAtMs }
+
+    fun incidentById(id: String): Incident? = incidents().firstOrNull { it.id == id }
+
+    /** Latest incident that has not been stood down / closed, if any. */
+    fun activeIncident(): Incident? = incidents().firstOrNull {
+        it.status != "stood_down" && it.status != "closed"
+    }
 
     fun saveIncident(i: Incident) {
         val list = (incidents().filter { it.id != i.id } + i).take(50)
