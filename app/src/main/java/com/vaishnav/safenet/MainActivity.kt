@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -88,6 +89,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.vaishnav.safenet.data.ApiResult
+import com.vaishnav.safenet.data.DispatchManager
+import com.vaishnav.safenet.data.DispatchRecord
+import com.vaishnav.safenet.data.IncidentCreator
+import com.vaishnav.safenet.data.TileCache
+import com.vaishnav.safenet.data.UpdateChecker
 import com.vaishnav.safenet.data.EvidenceNote
 import com.vaishnav.safenet.data.Guardian
 import com.vaishnav.safenet.data.Incident
@@ -96,9 +102,12 @@ import com.vaishnav.safenet.data.LocationFix
 import com.vaishnav.safenet.data.SafetyZone
 import com.vaishnav.safenet.data.Session
 import com.vaishnav.safenet.domain.IncidentLevel
+import com.vaishnav.safenet.domain.AppVersion
 import com.vaishnav.safenet.domain.IncidentLogic
+import com.vaishnav.safenet.domain.UpdateInfo
 import com.vaishnav.safenet.service.JourneyService
 import com.vaishnav.safenet.ui.Danger
+import com.vaishnav.safenet.ui.SafeNetMap
 import com.vaishnav.safenet.ui.SafeNetTheme
 import com.vaishnav.safenet.ui.Teal
 import kotlinx.coroutines.delay
@@ -448,6 +457,38 @@ private fun MainShell(
     onAccessibilityChange: (Boolean, Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab.HOME) }
+    val context = LocalContext.current
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        // Silent on failure: an update check never blocks the app.
+        val info = UpdateChecker.check()
+        if (info != null && info.isNewerThanCurrent) availableUpdate = info
+    }
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("SafeNet update available") },
+            text = {
+                Text(
+                    "Version ${update.versionName} is ready " +
+                        "(you have ${AppVersion.VERSION_NAME}).\n\n${update.changelog}\n\n" +
+                        "Android will ask you to confirm the install — SafeNet " +
+                        "cannot install updates silently outside the Play Store."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                    )
+                    availableUpdate = null
+                }) { Text("Download update") }
+            },
+            dismissButton = {
+                TextButton(onClick = { availableUpdate = null }) { Text("Later") }
+            }
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -529,6 +570,47 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
         mutableStateOf(incidents.firstOrNull { it.status != "stood_down" && it.status != "closed" })
     }
     var guardianCallRunning by remember { mutableStateOf(false) }
+    val dispatchRecords = remember { mutableStateListOf<DispatchRecord>() }
+    var fallDeadlineMs by remember { mutableStateOf(app.localStore.pendingFallDeadlineMs) }
+    var autoTrigger by remember { mutableStateOf(app.localStore.lastAutoTrigger) }
+    var tileMessage by remember { mutableStateOf<String?>(null) }
+    var tileBusy by remember { mutableStateOf(false) }
+    val tileCache = remember { TileCache(context) }
+    var tileStatus by remember { mutableStateOf(tileCache.status()) }
+
+    // Pick up fall-countdown / wake-phrase incidents created by the service.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_000)
+            fallDeadlineMs = app.localStore.pendingFallDeadlineMs
+            autoTrigger = app.localStore.lastAutoTrigger
+            app.localStore.lastFix()?.let { if (it.atMs > (fix?.atMs ?: 0L)) fix = it }
+            val latest = app.localStore.incidents()
+            if (latest.size != incidents.size || latest.firstOrNull()?.id != incidents.firstOrNull()?.id) {
+                incidents.clear(); incidents.addAll(latest)
+                activeIncident = latest.firstOrNull {
+                    it.status != "stood_down" && it.status != "closed"
+                }
+            }
+            val inc = activeIncident
+            if (inc != null) {
+                val records = app.localStore.dispatchRecords(inc.id)
+                if (records.map { it.id + it.state } != dispatchRecords.map { it.id + it.state }) {
+                    dispatchRecords.clear(); dispatchRecords.addAll(records)
+                }
+            }
+        }
+    }
+
+    fun updateDispatch(record: DispatchRecord, newState: String) {
+        val updated = record.copy(state = newState, updatedAtMs = System.currentTimeMillis())
+        val idx = dispatchRecords.indexOfFirst { it.id == record.id }
+        if (idx >= 0) dispatchRecords[idx] = updated
+        scope.launch { DispatchManager.recordStateChange(app, record, newState) }
+    }
+
+    fun dispatchFor(guardianId: String, channel: String): DispatchRecord? =
+        dispatchRecords.firstOrNull { it.guardianId == guardianId && it.channel == channel }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -552,27 +634,15 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
     }
 
     fun createIncident(level: IncidentLevel, trigger: String, note: String) {
-        val incident = Incident(UUID.randomUUID().toString(), level.value, level.status, trigger,
-            System.currentTimeMillis())
-        app.localStore.saveIncident(incident)
-        app.localStore.addTimeline(incident.id, note)
+        // Local first (offline-safe): incident + timeline + Iris dispatch plan.
+        val (incident, dispatch) = IncidentCreator.createLocal(app, level, trigger, note)
         incidents.add(0, incident)
         activeIncident = incident
+        dispatchRecords.clear(); dispatchRecords.addAll(dispatch)
         JourneyService.start(context, app.localStore.activeJourney()?.id, incident.id,
             "Incident ${level.label} active")
-        scope.launch {
-            val body = JSONObject()
-                .put("id", incident.id).put("user_id", session.userId)
-                .put("level", level.value).put("status", level.status)
-                .put("trigger_type", trigger)
-            val r = app.supabase.insertRow("incidents", body)
-            if (r is ApiResult.Err) app.localStore.enqueue("incident", body)
-            val event = JSONObject().put("incident_id", incident.id)
-                .put("actor_user_id", session.userId)
-                .put("event_type", "created").put("message", note)
-            app.supabase.insertRow("incident_events", event)
-        }
-        status = "Incident started: ${level.label}. Alert your guardians below."
+        scope.launch { IncidentCreator.sync(app, incident, dispatch, note) }
+        status = "Incident started: ${level.label}. Iris dispatch queued below."
     }
 
     fun standDown(reason: String) {
@@ -582,6 +652,10 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
         app.localStore.addTimeline(inc.id, "Stood down: $reason")
         val idx = incidents.indexOfFirst { it.id == inc.id }
         if (idx >= 0) incidents[idx] = updated
+        dispatchRecords.filter { it.state != "acknowledged" }.forEach {
+            app.localStore.updateDispatchState(it.id, "done")
+        }
+        dispatchRecords.clear()
         activeIncident = null
         guardianCallRunning = false
         if (app.localStore.activeJourney() == null) JourneyService.stop(context)
@@ -603,6 +677,44 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
             Text(status!!, color = Teal)
         }
 
+        if (fallDeadlineMs > System.currentTimeMillis()) {
+            SectionCard("Possible fall detected") {
+                Text(
+                    "SafeNet felt a fall-like impact and then stillness. " +
+                        "Tap 'I am safe' now, or an L3 incident alerts your circle " +
+                        "when the 30-second countdown ends.",
+                    color = Danger, fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        context.startService(
+                            Intent(context, JourneyService::class.java)
+                                .setAction(JourneyService.ACTION_FALL_SAFE)
+                        )
+                        fallDeadlineMs = 0L
+                        status = "Glad you are safe. Fall alert cancelled."
+                    },
+                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                ) { Text("I am safe — cancel alert") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        context.startService(
+                            Intent(context, JourneyService::class.java)
+                                .setAction(JourneyService.ACTION_FALL_HELP)
+                        )
+                        fallDeadlineMs = 0L
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Need help now") }
+            }
+        }
+        if (autoTrigger.isNotBlank()) {
+            Text(autoTrigger, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(vertical = 4.dp))
+        }
+
         SectionCard("Your location") {
             if (fix != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -610,6 +722,49 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
                     Spacer(Modifier.size(8.dp))
                     Text("%.5f, %.5f  (±%.0f m)\nUpdated %s".format(
                         fix!!.lat, fix!!.lng, fix!!.accuracyMeters, fmtTime(fix!!.atMs)))
+                }
+                Spacer(Modifier.height(8.dp))
+                SafeNetMap(
+                    fix = fix!!,
+                    trail = app.localStore.trail(),
+                    zones = app.localStore.zones()
+                )
+                Text(
+                    "OpenStreetMap: you, your trail and safety zones. " +
+                        "Download this area once and the map keeps working offline.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Offline tiles: ${tileStatus.tileCount} cached " +
+                        "(${"%.1f".format(tileStatus.megabytes)} MB, limit 25 MB)",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (tileMessage != null) Text(tileMessage!!, color = Teal)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            tileBusy = true; tileMessage = "Downloading map area around you…"
+                            scope.launch {
+                                val r = tileCache.downloadCurrentArea(fix!!.lat, fix!!.lng)
+                                tileStatus = r.status
+                                tileMessage = r.message
+                                tileBusy = false
+                            }
+                        },
+                        enabled = !tileBusy
+                    ) {
+                        if (tileBusy) CircularProgressIndicator(Modifier.size(18.dp))
+                        else Text("Download current area")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            tileStatus = tileCache.clear()
+                            tileMessage = "Offline map tiles cleared."
+                        },
+                        enabled = !tileBusy && tileStatus.tileCount > 0
+                    ) { Text("Clear") }
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = {
@@ -670,7 +825,7 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Voice trigger phrase: \"${app.localStore.triggerPhrase}\" — hands-free listening needs mic consent in More → Privacy. Wearable ring/pendant trigger is a future hardware phase.",
+                "Wake phrase: \"${app.localStore.triggerPhrase}\" — turn on consent + monitoring in More → Privacy. Wearable ring/pendant trigger is a future hardware phase.",
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -680,6 +835,54 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
             SectionCard("Active incident — ${IncidentLevel.fromValue(inc.level).label}") {
                 Text("Started ${fmtTime(inc.startedAtMs)} · trigger: ${inc.triggerType}")
                 Spacer(Modifier.height(8.dp))
+                Text(
+                    "Iris dispatch queue (priority order):",
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (dispatchRecords.isEmpty()) {
+                    Text(
+                        "No dispatch records — add guardians so Iris can escalate.",
+                        color = Danger
+                    )
+                }
+                dispatchRecords.groupBy { it.priority }.toSortedMap().forEach { (_, steps) ->
+                    val first = steps.first()
+                    Text(
+                        "${first.priority}. ${first.guardianName} · ${first.guardianPhone}",
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    steps.forEach { step ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${step.channel.replace('_', ' ')} — " +
+                                    DispatchManager.stateLabel(step.state),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (step.channel == "dial" &&
+                                step.state != "acknowledged" && step.state != "done"
+                            ) {
+                                TextButton(onClick = { updateDispatch(step, "no_answer") }) {
+                                    Text("No answer")
+                                }
+                                TextButton(onClick = { updateDispatch(step, "acknowledged") }) {
+                                    Text("Answered")
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Iris auto-call is queued but the telephony provider is not " +
+                        "connected yet — no automatic call has been placed. Use the " +
+                        "fallback buttons below; 'No answer' moves Iris to the next guardian.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
                 Text("Alert your guardians now (opens SMS/WhatsApp with your location):")
                 guardians.take(5).forEach { g ->
                     Row(
@@ -690,9 +893,18 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
                             Text(g.name, fontWeight = FontWeight.SemiBold)
                             Text("${g.relation} · ${g.phone}", style = MaterialTheme.typography.bodyMedium)
                         }
-                        TextButton(onClick = { sendSms(context, g.phone, alertText(fix)) }) { Text("SMS") }
-                        TextButton(onClick = { sendWhatsApp(context, g.phone, alertText(fix)) }) { Text("WhatsApp") }
-                        IconButton(onClick = { dial(context, g.phone) }) {
+                        TextButton(onClick = {
+                            dispatchFor(g.id, "sms")?.let { updateDispatch(it, "sms") }
+                            sendSms(context, g.phone, alertText(fix))
+                        }) { Text("SMS") }
+                        TextButton(onClick = {
+                            dispatchFor(g.id, "whatsapp")?.let { updateDispatch(it, "whatsapp") }
+                            sendWhatsApp(context, g.phone, alertText(fix))
+                        }) { Text("WhatsApp") }
+                        IconButton(onClick = {
+                            dispatchFor(g.id, "dial")?.let { updateDispatch(it, "fallback_dial") }
+                            dial(context, g.phone)
+                        }) {
                             Icon(Icons.Filled.Call, contentDescription = "Call ${g.name}")
                         }
                     }
@@ -706,7 +918,9 @@ private fun HomeScreen(app: SafeNetApp, session: Session) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Automatic SMS/voice/push to guardians needs the SMS provider + push setup (see README). Until then these buttons send from your phone.",
+                    "Dispatch steps are saved on this phone and recorded in the " +
+                        "backend incident timeline when signed in (queued offline otherwise). " +
+                        "Automatic voice/SMS/push needs the telephony + SMS providers (see README).",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -755,12 +969,12 @@ private fun speakHindi(context: Context, text: String) {
     if (tts == null) {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("hi", "IN")
+                tts?.language = Locale.forLanguageTag("hi-IN")
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "guardian-call")
             }
         }
     } else {
-        tts?.language = Locale("hi", "IN")
+        tts?.language = Locale.forLanguageTag("hi-IN")
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "guardian-call")
     }
 }
@@ -987,6 +1201,7 @@ private fun MoreScreen(
     var largeText by remember { mutableStateOf(app.localStore.largeText) }
     var highContrast by remember { mutableStateOf(app.localStore.highContrast) }
     var voiceConsent by remember { mutableStateOf(app.localStore.voiceTriggerConsent) }
+    var fallConsent by remember { mutableStateOf(app.localStore.fallDetectionConsent) }
     var triggerPhrase by remember { mutableStateOf(app.localStore.triggerPhrase) }
     var displayName by remember { mutableStateOf(app.localStore.displayName) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -1107,9 +1322,70 @@ private fun MoreScreen(
                 modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
-                app.localStore.triggerPhrase = triggerPhrase
-                notice = "Trigger phrase saved."
+                app.localStore.triggerPhrase = triggerPhrase.trim()
+                notice = "Trigger phrase saved. Restart monitoring below to apply it."
             }) { Text("Save trigger phrase") }
+            Text(
+                "Wake-phrase honesty: listening uses this phone's speech " +
+                    "recognition while the visible monitoring notification is on. " +
+                    "It may need internet, may beep, and Android or the phone maker " +
+                    "can stop background mic access when the screen locks — it is a " +
+                    "helpful extra, not a guaranteed always-on hotword. Call 112 and " +
+                    "Guardian Call always remain available.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Warning, null, tint = Teal)
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Fall detection consent", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Uses the accelerometer while monitoring is visibly on. " +
+                            "A fall-like impact + stillness starts a 30-second " +
+                            "'I am safe' countdown before alerting your circle. " +
+                            "It is a heuristic, not a medical device.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                Switch(fallConsent, {
+                    fallConsent = it; app.localStore.fallDetectionConsent = it
+                })
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    if (!fallConsent && !voiceConsent) {
+                        notice = "Turn on fall detection and/or voice trigger first."
+                        return@Button
+                    }
+                    if (!hasLocationPermission(context)) {
+                        notice = "Grant location permission on the Home tab first " +
+                            "(monitoring runs as a visible location service)."
+                        return@Button
+                    }
+                    JourneyService.startMonitoring(context)
+                    notice = "Monitoring started — check the notification. " +
+                        "It shows exactly what is on, with a Stop action."
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Start fall / wake-phrase monitoring") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    JourneyService.stop(context)
+                    notice = "Monitoring stopped."
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Stop monitoring") }
+            if (app.localStore.lastAutoTrigger.isNotBlank()) {
+                Text(
+                    app.localStore.lastAutoTrigger,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Lock, null, tint = Teal)
@@ -1140,6 +1416,7 @@ private fun MoreScreen(
                             "guardian_link" -> "guardian_links"
                             "safety_zone" -> "safety_zones"
                             "location_point" -> "location_points"
+                            "dispatch_event" -> "incident_events"
                             else -> null
                         }
                         if (table == null) { remaining += q; continue }
@@ -1161,6 +1438,29 @@ private fun MoreScreen(
                 Text("High contrast", Modifier.weight(1f))
                 Switch(highContrast, { highContrast = it; onAccessibilityChange(largeText, it) })
             }
+        }
+
+        SectionCard("App update") {
+            Text("SafeNet ${AppVersion.VERSION_NAME} (build ${AppVersion.VERSION_CODE})")
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = {
+                notice = "Checking for updates…"
+                scope.launch {
+                    val info = UpdateChecker.check()
+                    notice = when {
+                        info == null ->
+                            "Could not check for updates (offline?). You are on ${AppVersion.VERSION_NAME}."
+                        info.isNewerThanCurrent ->
+                            "Update ${info.versionName} is available: ${info.changelog}"
+                        else -> "You are on the latest version (${AppVersion.VERSION_NAME})."
+                    }
+                    if (info != null && info.isNewerThanCurrent) {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                        )
+                    }
+                }
+            }) { Text("Check for updates") }
         }
 
         Spacer(Modifier.height(12.dp))

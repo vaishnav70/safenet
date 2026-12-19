@@ -52,3 +52,17 @@ data class EvidenceNote(val id: String, val text: String, val atMs: Long)
 data class QueuedAction(val id: String, val kind: String, val payloadJson: String, val atMs: Long, val attempts: Int = 0)
 
 data class LocationFix(val lat: Double, val lng: Double, val accuracyMeters: Float, val atMs: Long)
+
+/** One Iris dispatch attempt for an incident (auto-call queue + fallbacks). */
+data class DispatchRecord(
+    val id: String,
+    val incidentId: String,
+    val guardianId: String,
+    val guardianName: String,
+    val guardianPhone: String,
+    val priority: Int,
+    val channel: String, // iris_auto_call | dial | whatsapp | sms
+    val state: String,   // queued | provider_pending | fallback_dial | whatsapp | sms | no_answer | next | acknowledged | done
+    val atMs: Long,
+    val updatedAtMs: Long
+)

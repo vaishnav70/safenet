@@ -13,6 +13,26 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`.
   provider is enabled), email login for testing, and a **Call 112 button visible before login**.
 - **Session**: tokens encrypted with AndroidKeyStore (AES-GCM); profile fetched/upserted after login
   (profile row is auto-created by a database trigger).
+- **In-app OpenStreetMap** (no paid keys, no Google Maps SDK): WebView with inline
+  Leaflet-equivalent HTML showing your location, journey/incident trail and safety
+  zones, with pan/zoom. **Offline area download**: one tap caches the neighbourhood
+  around you (zooms 14–16, max 120 tiles / 25 MB, status + Clear in the UI); cached
+  tiles are served to the map so it keeps working without network.
+- **Iris dispatch queue**: every incident creates an escalation plan in guardian
+  priority order — Iris auto-call → fallback dial → WhatsApp → SMS → no-answer →
+  next guardian — saved on the phone, shown step-by-step on Home, and recorded in
+  the backend `incident_events` audit timeline when signed in (queued offline
+  otherwise). Auto-call honestly shows **"telephony provider pending"** until a
+  provider is connected; no fake "calling/connected" state.
+- **Fall detection** (opt-in): accelerometer free-fall → impact → stillness in the
+  foreground service, then a 30-second **"I am safe"** countdown notification
+  (also in-app) before an L3 incident + dispatch is created.
+- **Wake phrase** (opt-in): configurable phrase (default "SafeNet madad") listened
+  for with Android SpeechRecognizer while the visible monitoring notification is
+  on; hearing it creates an L3 incident + dispatch. See honest limits below.
+- **In-app update check**: on launch (and More → Check for updates) the app reads
+  `version.json` from the GitHub repo and shows changelog + Download when newer,
+  so you do not have to hunt for the new APK manually.
 - **Home**: safety status, real GPS location + Maps link, permission request
   (location / microphone / notifications), **Guardian Call** with Hindi voice
   ("Main yahin hoon, behan…"), Madad / Main theek hoon / silence paths creating L2/L3 incidents,
@@ -41,9 +61,66 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`.
 - **Google login is in Testing mode**: only test users added in Google Cloud can sign in
   until the consent screen is published with a privacy policy.
 - **Evidence vault** is local-only and not yet encrypted cloud storage.
-- **Voice trigger listening** has consent + phrase settings; always-on hotword detection
-  and the ring/pendant wearable are future phases. Guardian Call works by tap today.
+- **Wake-phrase listening** uses the phone's speech-recognition service while the
+  visible monitoring notification is on. It may need internet, may beep, and
+  Android / the phone maker can stop background microphone access when the screen
+  locks or battery optimisation kills the service. It is a helpful extra, **not a
+  guaranteed always-on hotword**; the ring/pendant wearable is a future phase.
+- **Fall detection** is a heuristic (free-fall + impact + stillness), not a medical
+  device. Drops that mimic that pattern can false-alarm — that is why there is a
+  30-second "I am safe" countdown. A slow slide/faint may not be detected.
+- **Iris auto-call** needs a telephony provider (e.g. Exotel / MSG91 voice) + DLT
+  registration before Iris can actually place calls. Until then the dispatch queue
+  is real and audited, but calls/messages go out via the one-tap fallbacks.
+- **Offline map tiles** live in the app cache; Android may clear them under storage
+  pressure (the UI shows the true count). Downloads are deliberately one small
+  area at a time to respect the OpenStreetMap tile usage policy — not bulk scraping.
+- **App updates (sideload)**: Android always asks the user to confirm installing an
+  APK downloaded outside the Play Store, and "install unknown apps" must be allowed
+  for the browser/files app. SafeNet cannot update itself silently in this mode.
 - SafeNet supports the user and her circle; **it does not replace 112**.
+
+## Turn on the standout features (activation steps)
+
+1. **Permissions**: Home → "Grant location, mic & notification permission" → Allow all.
+2. **Map + offline area**: Home → your location card shows the OpenStreetMap.
+   Tap **Download current area** once on Wi-Fi; status shows tiles/MB cached.
+   Test offline: airplane mode → reopen Home → map still shows your area.
+   **Clear** removes the cache.
+3. **Iris dispatch**: add 2–3 guardians (Guardians tab, priority order), then start
+   Guardian Call → "Madad". The incident card lists the dispatch queue per guardian;
+   use Call / WhatsApp / SMS fallbacks and mark **No answer** / **Answered**.
+4. **Fall detection**: More → Privacy → turn on **Fall detection consent** →
+   **Start fall / wake-phrase monitoring** → confirm the notification is visible.
+   Safe test: do NOT drop your phone. The detector needs free-fall + hard impact +
+   stillness, so a gentle toss onto a bed may not trigger — that is expected.
+5. **Wake phrase**: More → Privacy → set your phrase (e.g. "SafeNet madad") →
+   Save → turn on **Voice trigger consent** → Start monitoring → say the phrase
+   near the phone. An L3 incident + dispatch should appear. If nothing happens,
+   check mic permission, internet (many recognisers need it), and that the
+   monitoring notification is still visible; some phones stop listening when locked.
+6. **Stop anytime**: notification **Stop monitoring**, or More → Stop monitoring.
+   Journey/incident monitoring also stops on "I reached safely" / stand-down.
+
+## App updates
+
+- `version.json` at the repo root is the update manifest:
+  `versionCode`, `versionName`, `apkUrl`, `changelog`.
+- The app fetches
+  `https://raw.githubusercontent.com/vaishnav70/safenet/main/version.json`
+  on launch and from More → **Check for updates**. If `versionCode` is higher than
+  the installed build, it shows the changelog and a **Download update** button
+  (opens `apkUrl`, or the GitHub releases page while `apkUrl` is empty).
+- **To publish an update**: bump `versionCode`/`versionName` in
+  `app/build.gradle.kts` **and** `AppVersion` in `domain/UpdateLogic.kt`, build the
+  APK, upload it (e.g. GitHub Release asset), put its direct URL in `apkUrl`,
+  update `version.json`, and push. Users then get the prompt in-app; Android still
+  asks them to confirm the install (sideload limitation above).
+- **Production route — Play In-App Updates**: once SafeNet is on Google Play, replace
+  this check with the Play In-App Updates API (`com.google.android.play:app-update`),
+  which downloads and installs through Play with flexible/immediate flows and no
+  unknown-sources prompt. The GitHub `version.json` check stays useful for
+  direct/sideload test builds.
 
 ## Run on your phone from Windows (Android Studio + USB)
 
@@ -80,6 +157,15 @@ and Play App Signing certificate before public launch.
 - [ ] "I reached safely" stops monitoring notification
 - [ ] More → save safety zone, evidence note, large text / high contrast toggles
 - [ ] Turn on airplane mode, add a guardian, turn it off → More → Sync offline queue
+- [ ] Home map shows location/zones; Download current area → tile count rises
+- [ ] Airplane mode → map still shows downloaded area; Clear resets count
+- [ ] Incident → Iris dispatch queue lists guardians in priority order,
+      auto-call shows "provider pending", No answer/Answered update the step
+- [ ] More → fall + voice consent on → Start monitoring → notification visible
+      and says what is on → Stop monitoring removes it
+- [ ] Say wake phrase near phone → L3 incident created (note if your phone
+      needs internet / unlocked screen for recognition)
+- [ ] More → Check for updates → "latest version" (or update dialog if newer)
 - [ ] Sign out → back to login, Call 112 still visible
 
 ## Project structure
@@ -94,9 +180,19 @@ app/src/main/java/com/vaishnav/safenet/
   data/LocalStore.kt       Offline-first local persistence + sync queue
   data/SupabaseClient.kt   Supabase Auth + PostgREST client (OkHttp)
   domain/IncidentLogic.kt  L1–L4 escalation + Guardian Call + mobile validation rules
-  service/JourneyService.kt Foreground monitoring service (visible notification, Stop)
+  domain/StandoutLogic.kt  Pure logic: OSM tiles, fall detector, wake phrase,
+                           dispatch escalation, inline map HTML (unit-tested)
+  domain/UpdateLogic.kt    AppVersion constant + version.json parsing
+  data/TileCache.kt        Offline OSM tile cache (capped, user-initiated)
+  data/DispatchManager.kt  Iris dispatch queue + incident_events audit sync
+  data/IncidentCreator.kt  Shared incident path (UI / fall / wake phrase)
+  data/UpdateChecker.kt    Fetches version.json from GitHub
+  ui/SafeNetMap.kt         WebView OSM map, cached-tile interception
+  service/JourneyService.kt Foreground service: location sync, fall detection,
+                           wake-phrase listening, visible notification + Stop
+version.json               Update manifest read by the in-app update check
   ui/Theme.kt              Minimal teal theme, large text, high contrast
-app/src/test/...           Unit tests for incident logic
+app/src/test/...           Unit tests: incident, fall, dispatch, tiles, wake, update
 ```
 
 ## Versions

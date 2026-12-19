@@ -29,6 +29,71 @@ class LocalStore(context: Context) {
     var displayName: String
         get() = prefs.getString("display_name", "") ?: ""
         set(v) = prefs.edit().putString("display_name", v).apply()
+    /** Accelerometer fall detection consent (off by default). */
+    var fallDetectionConsent: Boolean
+        get() = prefs.getBoolean("fall_consent", false)
+        set(v) = prefs.edit().putBoolean("fall_consent", v).apply()
+
+    // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
+    /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */
+    var pendingFallDeadlineMs: Long
+        get() = prefs.getLong("pending_fall_deadline", 0L)
+        set(v) = prefs.edit().putLong("pending_fall_deadline", v).apply()
+    /** Last automatic trigger message for the UI status line. */
+    var lastAutoTrigger: String
+        get() = prefs.getString("last_auto_trigger", "") ?: ""
+        set(v) = prefs.edit().putString("last_auto_trigger", v).apply()
+
+    // ---- Iris dispatch records ----
+    fun dispatchRecords(incidentId: String): List<DispatchRecord> =
+        readArray("dispatch").filter { it.optString("incident") == incidentId }.map {
+            DispatchRecord(it.getString("id"), incidentId, it.optString("gid"),
+                it.optString("gname"), it.optString("gphone"), it.optInt("priority", 1),
+                it.optString("channel"), it.optString("state"),
+                it.optLong("at"), it.optLong("updated"))
+        }.sortedWith(compareBy({ it.priority }, { it.atMs }))
+
+    fun saveDispatchRecords(records: List<DispatchRecord>) {
+        val others = readArray("dispatch")
+            .filter { o -> records.none { it.id == o.optString("id") } }
+        val merged = others + records.map { r ->
+            JSONObject().put("id", r.id).put("incident", r.incidentId)
+                .put("gid", r.guardianId).put("gname", r.guardianName)
+                .put("gphone", r.guardianPhone).put("priority", r.priority)
+                .put("channel", r.channel).put("state", r.state)
+                .put("at", r.atMs).put("updated", r.updatedAtMs)
+        }
+        writeArray("dispatch", merged.takeLast(400))
+    }
+
+    fun updateDispatchState(recordId: String, state: String) {
+        val all = readArray("dispatch").map { o ->
+            if (o.optString("id") == recordId) {
+                o.put("state", state).put("updated", System.currentTimeMillis())
+            }
+            o
+        }
+        writeArray("dispatch", all)
+    }
+
+    // ---- location trail (journey/incident only, capped) ----
+    fun appendTrail(fix: LocationFix) {
+        val last = trail().lastOrNull()
+        // Throttle: keep a point at most every ~15 s unless moved a lot.
+        if (last != null && fix.atMs - last.atMs < 15_000) return
+        val list = (trail() + fix).takeLast(200)
+        writeArray("trail", list.map {
+            JSONObject().put("lat", it.lat).put("lng", it.lng)
+                .put("acc", it.accuracyMeters.toDouble()).put("at", it.atMs)
+        })
+    }
+
+    fun trail(): List<LocationFix> = readArray("trail").map {
+        LocationFix(it.getDouble("lat"), it.getDouble("lng"),
+            it.optDouble("acc", 0.0).toFloat(), it.optLong("at"))
+    }
+
+    fun clearTrail() = prefs.edit().remove("trail").apply()
 
     // ---- guardians ----
     fun guardians(): List<Guardian> = readArray("guardians").map {
