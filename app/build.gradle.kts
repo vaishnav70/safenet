@@ -12,15 +12,44 @@ android {
         applicationId = "com.vaishnav.safenet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
+    // Permanent SafeNet signing: GitHub Actions decodes the keystore from
+    // secrets and passes these env vars, so every APK has the SAME signature
+    // and updates install over the old app (data stays). Without the env vars
+    // (local Android Studio build) it falls back to the normal debug key.
+    // Never commit the keystore or passwords to the repo.
+    val safenetKeystorePath = System.getenv("SAFENET_KEYSTORE_PATH")
+    val hasSafenetSigning = !safenetKeystorePath.isNullOrBlank() &&
+        file(safenetKeystorePath).exists() &&
+        !System.getenv("SAFENET_KEYSTORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("SAFENET_KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("SAFENET_KEY_PASSWORD").isNullOrBlank()
+    signingConfigs {
+        if (hasSafenetSigning) {
+            create("safenet") {
+                storeFile = file(safenetKeystorePath!!)
+                storePassword = System.getenv("SAFENET_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SAFENET_KEY_ALIAS")
+                keyPassword = System.getenv("SAFENET_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasSafenetSigning) {
+                signingConfig = signingConfigs.getByName("safenet")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasSafenetSigning) {
+                signingConfig = signingConfigs.getByName("safenet")
+            }
         }
     }
     compileOptions {

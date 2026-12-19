@@ -1,7 +1,7 @@
-# SafeNet — Native Android App (Real App, 1.2.0)
+# SafeNet — Native Android App (Real App, 1.2.1)
 
 Real native Android app for SafeNet. **Not a prototype, not a web wrapper, no demo mode.**
-Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.2.0 (versionCode 3).
+Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.2.1 (versionCode 4).
 
 > Your voice. Your safety. Help on the way.
 
@@ -32,6 +32,28 @@ shows the changelog and a **Download update** button that opens the latest
 `SafeNet.apk` above — no Android Studio, no hunting for files. Android still
 asks you to confirm the install (normal for APKs outside the Play Store);
 your guardians, settings and login stay as they are.
+
+### APK signing — why updates now install over the old app
+
+Android only updates an app in place when the new APK has the **same package
+name, a higher versionCode, and the same signing key**. Earlier GitHub debug
+builds could get a fresh temporary debug key, so the phone refused to update
+over the installed app.
+
+From 1.2.1, GitHub Actions signs every APK with one permanent SafeNet
+keystore. The keystore and passwords live only in GitHub Secrets
+(`SAFENET_KEYSTORE_BASE64`, `SAFENET_KEYSTORE_PASSWORD`, `SAFENET_KEY_ALIAS`,
+`SAFENET_KEY_PASSWORD`) — never in this repo. `app/build.gradle.kts` reads
+them from environment variables; a local build without them still works with
+the normal debug key.
+
+**One-time note:** the first permanently-signed APK may not install over an
+older temporary-debug-signed install (signature mismatch). If Android refuses,
+uninstall the old SafeNet once, install the new APK, and log in again. After
+that, every update installs over the old app and your data stays.
+
+**Keep a private backup of the keystore + passwords.** If they are lost, no
+future APK can update the installed app; users would have to uninstall first.
 
 ## What works in this build
 
