@@ -16,16 +16,16 @@ class LocalStore(context: Context) {
     // ---- settings ----
     var largeText: Boolean
         get() = prefs.getBoolean("large_text", false)
-        set(v) = prefs.edit().putBoolean("large_text", v).commit()
+        set(v) { prefs.edit().putBoolean("large_text", v).commit() }
     var highContrast: Boolean
         get() = prefs.getBoolean("high_contrast", false)
-        set(v) = prefs.edit().putBoolean("high_contrast", v).commit()
+        set(v) { prefs.edit().putBoolean("high_contrast", v).commit() }
     var triggerPhrase: String
         get() = prefs.getString("trigger_phrase", "SafeNet madad") ?: "SafeNet madad"
-        set(v) = prefs.edit().putString("trigger_phrase", v).commit()
+        set(v) { prefs.edit().putString("trigger_phrase", v).commit() }
     var voiceTriggerConsent: Boolean
         get() = prefs.getBoolean("voice_consent", false)
-        set(v) = prefs.edit().putBoolean("voice_consent", v).commit()
+        set(v) { prefs.edit().putBoolean("voice_consent", v).commit() }
     /** "system" | "light" | "dark" — persisted appearance choice. */
     var themeMode: String
         get() = com.vaishnav.safenet.domain.ThemeModeLogic.normalize(
@@ -36,11 +36,11 @@ class LocalStore(context: Context) {
         ).commit() }
     var displayName: String
         get() = prefs.getString("display_name", "") ?: ""
-        set(v) = prefs.edit().putString("display_name", v).commit()
+        set(v) { prefs.edit().putString("display_name", v).commit() }
     /** Accelerometer fall detection consent (off by default). */
     var fallDetectionConsent: Boolean
         get() = prefs.getBoolean("fall_consent", false)
-        set(v) = prefs.edit().putBoolean("fall_consent", v).commit()
+        set(v) { prefs.edit().putBoolean("fall_consent", v).commit() }
     /**
      * Guardian Mode: the user explicitly turned on hands-free monitoring
      * (fall and/or wake phrase) in the visible foreground service. This is
@@ -49,7 +49,7 @@ class LocalStore(context: Context) {
      */
     var guardianModeEnabled: Boolean
         get() = prefs.getBoolean("guardian_mode_enabled", false)
-        set(v) = prefs.edit().putBoolean("guardian_mode_enabled", v).commit()
+        set(v) { prefs.edit().putBoolean("guardian_mode_enabled", v).commit() }
     /**
      * Direct-SMS consent (off by default). Even with the Android SEND_SMS
      * permission granted, SafeNet sends SMS directly to guardians during a
@@ -59,7 +59,7 @@ class LocalStore(context: Context) {
      */
     var smsFallbackConsent: Boolean
         get() = prefs.getBoolean("sms_fallback_consent", false)
-        set(v) = prefs.edit().putBoolean("sms_fallback_consent", v).commit()
+        set(v) { prefs.edit().putBoolean("sms_fallback_consent", v).commit() }
 
     // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
     /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */
