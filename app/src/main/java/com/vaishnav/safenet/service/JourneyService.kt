@@ -934,7 +934,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 )
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
                 putExtra(
-                    RecognizerIntent.EXTRA_ADDITIONAL_LANGUAGES,
+                    "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", // no public constant
                     arrayOf("en-IN", "hi-IN")
                 )
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)

@@ -1,5 +1,6 @@
 package com.vaishnav.safenet.service
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
@@ -54,9 +55,22 @@ class SafeNetAccessibilityService : AccessibilityService() {
     private var panelView: LinearLayout? = null
     private val tapTimesMs = mutableListOf<Long>()
 
+    // Accessibility button (API 26+; minSdk is 26): there is no
+    // AccessibilityService.onAccessibilityButtonClicked() override — clicks
+    // arrive via AccessibilityButtonController callback, enabled by
+    // flagRequestAccessibilityButton in the service config XML.
+    private val accessibilityButtonCallback =
+        object : AccessibilityButtonController.AccessibilityButtonCallback() {
+            override fun onClicked(controller: AccessibilityButtonController) {
+                togglePanel()
+            }
+        }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        accessibilityButtonController
+            .registerAccessibilityButtonCallback(accessibilityButtonCallback, handler)
         showHandle()
     }
 
@@ -68,16 +82,16 @@ class SafeNetAccessibilityService : AccessibilityService() {
         // Nothing to interrupt; no feedback is produced.
     }
 
-    override fun onAccessibilityButtonClicked() {
-        togglePanel()
-    }
-
     override fun onUnbind(intent: Intent?): Boolean {
+        accessibilityButtonController
+            .unregisterAccessibilityButtonCallback(accessibilityButtonCallback)
         removeOverlays()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        accessibilityButtonController
+            .unregisterAccessibilityButtonCallback(accessibilityButtonCallback)
         removeOverlays()
         super.onDestroy()
     }
