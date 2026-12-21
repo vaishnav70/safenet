@@ -159,13 +159,15 @@ class LocalStore(context: Context) {
     }
 
     // ---- journey ----
-    fun activeJourney(): Journey? = try {
-        val s = safeString("journey") ?: return null
-        val o = JSONObject(s)
-        val j = Journey(o.optString("id"), o.optString("dest"), o.optInt("mins"),
-            o.optLong("started"), o.optString("status", "active"))
-        if (j.status == "active" || j.status == "overdue") j else null
-    } catch (e: Exception) { null }
+    fun activeJourney(): Journey? {
+        return try {
+            val s = safeString("journey") ?: return null
+            val o = JSONObject(s)
+            val j = Journey(o.optString("id"), o.optString("dest"), o.optInt("mins"),
+                o.optLong("started"), o.optString("status", "active"))
+            if (j.status == "active" || j.status == "overdue") j else null
+        } catch (e: Exception) { null }
+    }
 
     fun saveJourney(j: Journey?) {
         if (j == null) { prefs.edit().remove("journey").commit(); return }
