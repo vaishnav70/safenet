@@ -333,6 +333,7 @@ fun SafeNetMap(
                     }
                 },
                 update = { webView ->
+                    runCatching {
                     webViewRef = webView
                     if (webView.tag != loadKey) {
                         webView.tag = loadKey
@@ -341,12 +342,15 @@ fun SafeNetMap(
                             "text/html", "UTF-8", null
                         )
                     }
+                    }
                 },
                 onRelease = { webView ->
-                    if (webViewRef === webView) webViewRef = null
-                    webView.removeJavascriptInterface("SafeNetMapBridge")
-                    webView.stopLoading()
-                    webView.destroy()
+                    runCatching {
+                        if (webViewRef === webView) webViewRef = null
+                        webView.removeJavascriptInterface("SafeNetMapBridge")
+                        webView.stopLoading()
+                        webView.destroy()
+                    }
                 }
             )
             if (tilesLoaded > 0) {

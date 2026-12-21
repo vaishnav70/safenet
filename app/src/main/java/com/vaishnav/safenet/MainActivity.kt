@@ -142,6 +142,7 @@ import com.vaishnav.safenet.domain.WakePhrase
 import com.vaishnav.safenet.service.JourneyService
 import com.vaishnav.safenet.ui.Amber
 import com.vaishnav.safenet.ui.Danger
+import com.vaishnav.safenet.ui.GlassFill
 import com.vaishnav.safenet.ui.GlassFillStrong
 import com.vaishnav.safenet.ui.GlassLine
 import com.vaishnav.safenet.ui.Mint
@@ -323,15 +324,15 @@ private fun inkColor(): Color = MaterialTheme.colorScheme.onBackground
 
 @Composable
 private fun glassFillColor(): Color =
-    if (isLightTheme()) Color.White.copy(alpha = 0.85f) else glassFillColor()
+    if (isLightTheme()) Color.White.copy(alpha = 0.85f) else GlassFill
 
 @Composable
 private fun glassFillStrongColor(): Color =
-    if (isLightTheme()) Color.White else glassFillStrongColor()
+    if (isLightTheme()) Color.White else GlassFillStrong
 
 @Composable
 private fun glassLineColor(): Color =
-    if (isLightTheme()) Color(0xFFB9D6D0) else glassLineColor()
+    if (isLightTheme()) Color(0xFFB9D6D0) else GlassLine
 
 /** Discreet in-app SOS gesture: three quick taps (shared detector logic,
  *  same window/cooldown as the accessibility floating handle). */
@@ -941,7 +942,7 @@ private fun lastKnownFix(context: Context): LocationFix? {
     val loc = try {
         lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
             ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-    } catch (e: SecurityException) { null }
+    } catch (e: Exception) { null }
     return loc?.let { LocationFix(it.latitude, it.longitude, it.accuracy, it.time) }
 }
 

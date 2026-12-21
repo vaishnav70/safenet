@@ -15,13 +15,13 @@ class LocalStore(context: Context) {
 
     // ---- settings ----
     var largeText: Boolean
-        get() = prefs.getBoolean("large_text", false)
+        get() = safeBoolean("large_text")
         set(v) { prefs.edit().putBoolean("large_text", v).commit() }
     var highContrast: Boolean
-        get() = prefs.getBoolean("high_contrast", false)
+        get() = safeBoolean("high_contrast")
         set(v) { prefs.edit().putBoolean("high_contrast", v).commit() }
     var triggerPhrase: String
-        get() = prefs.getString("trigger_phrase", "SafeNet madad") ?: "SafeNet madad"
+        get() = prefs.optString("trigger_phrase", "SafeNet madad") ?: "SafeNet madad"
         set(v) { prefs.edit().putString("trigger_phrase", v).commit() }
     var voiceTriggerConsent: Boolean
         get() = prefs.getBoolean("voice_consent", false)
@@ -29,13 +29,13 @@ class LocalStore(context: Context) {
     /** "system" | "light" | "dark" — persisted appearance choice. */
     var themeMode: String
         get() = com.vaishnav.safenet.domain.ThemeModeLogic.normalize(
-            prefs.getString("theme_mode", "system"))
+            prefs.optString("theme_mode", "system"))
         set(v) { prefs.edit().putString(
             "theme_mode",
             com.vaishnav.safenet.domain.ThemeModeLogic.normalize(v)
         ).commit() }
     var displayName: String
-        get() = prefs.getString("display_name", "") ?: ""
+        get() = prefs.optString("display_name", "") ?: ""
         set(v) { prefs.edit().putString("display_name", v).commit() }
     /** Accelerometer fall detection consent (off by default). */
     var fallDetectionConsent: Boolean
@@ -64,11 +64,11 @@ class LocalStore(context: Context) {
     // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
     /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */
     var pendingFallDeadlineMs: Long
-        get() = prefs.getLong("pending_fall_deadline", 0L)
+        get() = prefs.optLong("pending_fall_deadline", 0L)
         set(v) = prefs.edit().putLong("pending_fall_deadline", v).apply()
     /** Last automatic trigger message for the UI status line. */
     var lastAutoTrigger: String
-        get() = prefs.getString("last_auto_trigger", "") ?: ""
+        get() = prefs.optString("last_auto_trigger", "") ?: ""
         set(v) = prefs.edit().putString("last_auto_trigger", v).apply()
     /**
      * Incident Iris is currently handling automatically (fall expiry /
@@ -77,16 +77,16 @@ class LocalStore(context: Context) {
      * takeover instead of silently dropping it. Cleared on stand-down.
      */
     var takeoverIncidentId: String
-        get() = prefs.getString("takeover_incident_id", "") ?: ""
+        get() = prefs.optString("takeover_incident_id", "") ?: ""
         set(v) = prefs.edit().putString("takeover_incident_id", v).apply()
     var takeoverStartedAtMs: Long
-        get() = prefs.getLong("takeover_started_at", 0L)
+        get() = prefs.optLong("takeover_started_at", 0L)
         set(v) = prefs.edit().putLong("takeover_started_at", v).apply()
 
     // ---- Iris dispatch records ----
     fun dispatchRecords(incidentId: String): List<DispatchRecord> =
         readArray("dispatch").filter { it.optString("incident") == incidentId }.map {
-            DispatchRecord(it.getString("id"), incidentId, it.optString("gid"),
+            DispatchRecord(it.optString("id"), incidentId, it.optString("gid"),
                 it.optString("gname"), it.optString("gphone"), it.optInt("priority", 1),
                 it.optString("channel"), it.optString("state"),
                 it.optLong("at"), it.optLong("updated"))
@@ -128,7 +128,7 @@ class LocalStore(context: Context) {
     }
 
     fun trail(): List<LocationFix> = readArray("trail").map {
-        LocationFix(it.getDouble("lat"), it.getDouble("lng"),
+        LocationFix(it.optDouble("lat"), it.optDouble("lng"),
             it.optDouble("acc", 0.0).toFloat(), it.optLong("at"))
     }
 
@@ -136,7 +136,7 @@ class LocalStore(context: Context) {
 
     // ---- guardians ----
     fun guardians(): List<Guardian> = readArray("guardians").map {
-        Guardian(it.getString("id"), it.getString("name"), it.getString("phone"),
+        Guardian(it.optString("id"), it.optString("name"), it.optString("phone"),
             it.optString("relation", "Guardian"), it.optInt("priority", 1),
             it.optString("status", "invited"), it.optBoolean("canView", true))
     }.sortedBy { it.priority }
@@ -160,12 +160,12 @@ class LocalStore(context: Context) {
 
     // ---- journey ----
     fun activeJourney(): Journey? {
-        val s = prefs.getString("journey", null) ?: return null
+        val s = prefs.optString("journey", null) ?: return null
         val o = JSONObject(s)
-        val j = Journey(o.getString("id"), o.getString("dest"), o.getInt("mins"),
-            o.getLong("started"), o.optString("status", "active"))
-        return if (j.status == "active" || j.status == "overdue") j else null
-    }
+        val j = Journey(o.optString("id"), o.optString("dest"), o.optInt("mins"),
+            o.optLong("started"), o.optString("status", "active"))
+        if (j.status == "active" || j.status == "overdue") j else null
+    } catch (e: Exception) { null }
 
     fun saveJourney(j: Journey?) {
         if (j == null) { prefs.edit().remove("journey").commit(); return }
@@ -176,8 +176,8 @@ class LocalStore(context: Context) {
 
     // ---- incidents + timeline ----
     fun incidents(): List<Incident> = readArray("incidents").map {
-        Incident(it.getString("id"), it.getInt("level"), it.getString("status"),
-            it.optString("trigger", "manual"), it.getLong("started"),
+        Incident(it.optString("id"), it.optInt("level"), it.optString("status"),
+            it.optString("trigger", "manual"), it.optLong("started"),
             if (it.isNull("reason")) null else it.optString("reason"))
     }.sortedByDescending { it.startedAtMs }
 
@@ -198,8 +198,8 @@ class LocalStore(context: Context) {
     }
 
     fun timeline(incidentId: String): List<TimelineEvent> = readArray("timeline")
-        .filter { it.getString("incident") == incidentId }
-        .map { TimelineEvent(it.getString("id"), incidentId, it.getString("msg"), it.getLong("at")) }
+        .filter { it.optString("incident") == incidentId }
+        .map { TimelineEvent(it.optString("id"), incidentId, it.optString("msg"), it.optLong("at")) }
         .sortedBy { it.atMs }
 
     fun addTimeline(incidentId: String, message: String) {
@@ -211,8 +211,8 @@ class LocalStore(context: Context) {
 
     // ---- zones / evidence ----
     fun zones(): List<SafetyZone> = readArray("zones").map {
-        SafetyZone(it.getString("id"), it.getString("name"), it.getDouble("lat"),
-            it.getDouble("lng"), it.optInt("radius", 200))
+        SafetyZone(it.optString("id"), it.optString("name"), it.optDouble("lat"),
+            it.optDouble("lng"), it.optInt("radius", 200))
     }
 
     fun saveZone(z: SafetyZone) = writeArray("zones", (zones().filter { it.id != z.id } + z).map {
@@ -226,7 +226,7 @@ class LocalStore(context: Context) {
     })
 
     fun evidenceNotes(): List<EvidenceNote> = readArray("evidence").map {
-        EvidenceNote(it.getString("id"), it.getString("text"), it.getLong("at"))
+        EvidenceNote(it.optString("id"), it.optString("text"), it.optLong("at"))
     }.sortedByDescending { it.atMs }
 
     fun addEvidenceNote(text: String) {
@@ -238,8 +238,8 @@ class LocalStore(context: Context) {
 
     // ---- offline queue ----
     fun queue(): List<QueuedAction> = readArray("queue").map {
-        QueuedAction(it.getString("id"), it.getString("kind"), it.getString("payload"),
-            it.getLong("at"), it.optInt("attempts", 0))
+        QueuedAction(it.optString("id"), it.optString("kind"), it.optString("payload"),
+            it.optLong("at"), it.optInt("attempts", 0))
     }
 
     fun enqueue(kind: String, payload: JSONObject) {
@@ -257,13 +257,20 @@ class LocalStore(context: Context) {
         .putString("last_fix", "${fix.lat},${fix.lng},${fix.accuracyMeters},${fix.atMs}").apply()
 
     fun lastFix(): LocationFix? {
-        val s = prefs.getString("last_fix", null) ?: return null
+        val s = prefs.optString("last_fix", null) ?: return null
         val p = s.split(","); if (p.size != 4) return null
-        return LocationFix(p[0].toDouble(), p[1].toDouble(), p[2].toFloat(), p[3].toLong())
+        return try {
+            LocationFix(p[0].toDouble(), p[1].toDouble(), p[2].toFloat(), p[3].toLong())
+        } catch (e: Exception) { null }
     }
 
+    private fun safeBoolean(key: String): Boolean =
+        try { prefs.getBoolean(key, false) } catch (e: Exception) { false }
+    private fun safeString(key: String): String? =
+        try { prefs.getString(key, null) } catch (e: Exception) { null }
+
     private fun readArray(key: String): List<JSONObject> {
-        val s = prefs.getString(key, null) ?: return emptyList()
+        val s = prefs.optString(key, null) ?: return emptyList()
         return try {
             val arr = JSONArray(s)
             (0 until arr.length()).mapNotNull {
