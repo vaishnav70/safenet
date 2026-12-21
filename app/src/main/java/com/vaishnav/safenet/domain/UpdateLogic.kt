@@ -11,8 +11,8 @@ package com.vaishnav.safenet.domain
  * In-App Updates instead (see README).
  */
 object AppVersion {
-    const val VERSION_CODE = 5
-    const val VERSION_NAME = "1.2.2"
+    const val VERSION_CODE = 6
+    const val VERSION_NAME = "1.3.0"
     const val VERSION_JSON_URL =
         "https://raw.githubusercontent.com/vaishnav70/safenet/main/version.json"
     const val RELEASES_URL = "https://github.com/vaishnav70/safenet/releases"
@@ -47,4 +47,18 @@ object UpdateLogic {
             changelog = stringField("changelog")
         )
     }
+}
+
+/** Appearance choice persisted in LocalStore ("system" default). */
+object ThemeModeLogic {
+    val MODES = listOf("light", "dark", "system")
+    fun normalize(mode: String?): String =
+        mode?.lowercase()?.takeIf { it in MODES } ?: "system"
+    /** True = dark UI. System follows the phone setting. */
+    fun isDark(mode: String?, systemDark: Boolean): Boolean =
+        when (normalize(mode)) {
+            "light" -> false
+            "dark" -> true
+            else -> systemDark
+        }
 }

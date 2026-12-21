@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +32,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -102,6 +105,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -138,14 +142,11 @@ import com.vaishnav.safenet.domain.WakePhrase
 import com.vaishnav.safenet.service.JourneyService
 import com.vaishnav.safenet.ui.Amber
 import com.vaishnav.safenet.ui.Danger
-import com.vaishnav.safenet.ui.GlassFill
 import com.vaishnav.safenet.ui.GlassFillStrong
 import com.vaishnav.safenet.ui.GlassLine
-import com.vaishnav.safenet.ui.Ink
 import com.vaishnav.safenet.ui.Mint
 import com.vaishnav.safenet.ui.Muted
 import com.vaishnav.safenet.ui.NavyDeep
-import com.vaishnav.safenet.ui.NavyMid
 import com.vaishnav.safenet.ui.SafeNetGradient
 import com.vaishnav.safenet.ui.SafeNetMap
 import com.vaishnav.safenet.ui.SafeNetTheme
@@ -169,7 +170,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             var largeText by remember { mutableStateOf(app.localStore.largeText) }
             var highContrast by remember { mutableStateOf(app.localStore.highContrast) }
-            SafeNetTheme(largeText = largeText, highContrast = highContrast) {
+            var themeMode by remember { mutableStateOf(app.localStore.themeMode) }
+            val darkTheme = com.vaishnav.safenet.domain.ThemeModeLogic
+                .isDark(themeMode, isSystemInDarkTheme())
+            SafeNetTheme(
+                largeText = largeText, highContrast = highContrast,
+                darkTheme = darkTheme
+            ) {
                 SafeNetRoot(
                     app = app,
                     deepLinkSession = deepLinkSession,
@@ -177,6 +184,10 @@ class MainActivity : ComponentActivity() {
                     onAccessibilityChange = { lt, hc ->
                         largeText = lt; highContrast = hc
                         app.localStore.largeText = lt; app.localStore.highContrast = hc
+                    },
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode; app.localStore.themeMode = mode
                     }
                 )
             }
@@ -214,7 +225,9 @@ private fun SafeNetRoot(
     app: SafeNetApp,
     deepLinkSession: Session?,
     deepLinkError: String?,
-    onAccessibilityChange: (Boolean, Boolean) -> Unit
+    onAccessibilityChange: (Boolean, Boolean) -> Unit,
+    themeMode: String = "system",
+    onThemeModeChange: (String) -> Unit = {}
 ) {
     var showSplash by remember { mutableStateOf(true) }
     var session by remember { mutableStateOf(app.sessionStore.load()) }
@@ -256,7 +269,9 @@ private fun SafeNetRoot(
                 scope.launch { app.supabase.signOut() }
                 session = null
             },
-            onAccessibilityChange = onAccessibilityChange
+            onAccessibilityChange = onAccessibilityChange,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange
         )
     }
 }
@@ -288,14 +303,35 @@ private suspend fun syncProfile(app: SafeNetApp, session: Session) {
 private fun isHighContrast(): Boolean =
     MaterialTheme.colorScheme.background == Color.White
 
-/** Mint accent on the dark prototype; dark teal in high contrast. */
+/** True in the light theme (not high contrast). */
+@Composable
+private fun isLightTheme(): Boolean =
+    !isHighContrast() &&
+        MaterialTheme.colorScheme.background != NavyDeep
+
+/** Mint accent on dark; deep teal on light / high contrast. */
 @Composable
 private fun accentColor(): Color =
-    if (isHighContrast()) Color(0xFF004D4C) else Mint
+    if (isHighContrast() || isLightTheme()) Color(0xFF0F766E) else Mint
 
 @Composable
 private fun mutedColor(): Color =
-    if (isHighContrast()) Color.Black else Muted
+    MaterialTheme.colorScheme.onSurfaceVariant
+
+@Composable
+private fun inkColor(): Color = MaterialTheme.colorScheme.onBackground
+
+@Composable
+private fun glassFillColor(): Color =
+    if (isLightTheme()) Color.White.copy(alpha = 0.85f) else glassFillColor()
+
+@Composable
+private fun glassFillStrongColor(): Color =
+    if (isLightTheme()) Color.White else glassFillStrongColor()
+
+@Composable
+private fun glassLineColor(): Color =
+    if (isLightTheme()) Color(0xFFB9D6D0) else glassLineColor()
 
 /** Discreet in-app SOS gesture: three quick taps (shared detector logic,
  *  same window/cooldown as the accessibility floating handle). */
@@ -322,7 +358,7 @@ private fun ScreenTitle(title: String, subtitle: String) {
             painter = painterResource(R.drawable.safenet_logo),
             contentDescription = "SafeNet logo",
             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
-                .border(1.dp, if (hc) Color.Black else GlassLine, RoundedCornerShape(12.dp))
+                .border(1.dp, if (hc) Color.Black else glassLineColor(), RoundedCornerShape(12.dp))
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -344,21 +380,28 @@ private fun SafeNetBackground(content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
         return
     }
+    val light = isLightTheme()
     Box(
         Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(SafeNetGradient))
+            .background(
+                Brush.verticalGradient(
+                    if (light) listOf(
+                        Color(0xFFF2F7F5), Color(0xFFE4F0EC), Color(0xFFD9EDE6)
+                    ) else SafeNetGradient
+                )
+            )
     ) {
         Icon(
             Icons.Filled.Shield,
             contentDescription = null,
-            tint = Mint.copy(alpha = 0.07f),
+            tint = (if (light) Teal else Mint).copy(alpha = 0.07f),
             modifier = Modifier.size(360.dp)
                 .align(Alignment.TopEnd)
                 .offset(x = 110.dp, y = (-70).dp)
         )
         Text(
             "SAFENET",
-            color = Ink.copy(alpha = 0.05f),
+            color = inkColor().copy(alpha = 0.05f),
             fontSize = 64.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 6.sp,
@@ -380,7 +423,7 @@ private fun PrototypeHeader(
     val hc = isHighContrast()
     Row(
         Modifier.fillMaxWidth()
-            .background(if (hc) MaterialTheme.colorScheme.background else NavyDeep)
+            .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -388,7 +431,7 @@ private fun PrototypeHeader(
             painter = painterResource(R.drawable.safenet_logo),
             contentDescription = "SafeNet logo",
             modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                .border(1.dp, if (hc) Color.Black else GlassLine, RoundedCornerShape(12.dp))
+                .border(1.dp, if (hc) Color.Black else glassLineColor(), RoundedCornerShape(12.dp))
                 // Discreet SOS: triple-tap the logo from any tab.
                 .tripleTap(onTripleTapLogo)
         )
@@ -398,7 +441,7 @@ private fun PrototypeHeader(
                 "SafeNet",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (hc) Color.Black else Ink
+                color = if (hc) Color.Black else inkColor()
             )
             Text(
                 statusText,
@@ -428,15 +471,15 @@ private fun StatusChip(label: String, accent: Color) {
     val hc = isHighContrast()
     Box(
         Modifier.clip(RoundedCornerShape(50))
-            .background(if (hc) Color.White else GlassFillStrong)
-            .border(1.dp, if (hc) Color.Black else GlassLine, RoundedCornerShape(50))
+            .background(if (hc) Color.White else glassFillStrongColor())
+            .border(1.dp, if (hc) Color.Black else glassLineColor(), RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
             Spacer(Modifier.width(6.dp))
             Text(label, style = MaterialTheme.typography.labelMedium,
-                color = if (hc) Color.Black else Ink)
+                color = if (hc) Color.Black else inkColor())
         }
     }
 }
@@ -454,9 +497,9 @@ private fun QuickStat(
         modifier.then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (hc) Color.White else GlassFill
+            containerColor = if (hc) Color.White else glassFillColor()
         ),
-        border = BorderStroke(1.dp, if (hc) Color.Black else GlassLine),
+        border = BorderStroke(1.dp, if (hc) Color.Black else glassLineColor()),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(12.dp)) {
@@ -514,7 +557,7 @@ private fun TimelineRow(title: String, subtitle: String, accent: Color) {
             Box(Modifier.size(10.dp).clip(CircleShape)
                 .background(if (hc) Color.Black else accent))
             Box(Modifier.width(2.dp).height(26.dp)
-                .background(if (hc) Color.Black else GlassLine))
+                .background(if (hc) Color.Black else glassLineColor()))
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -751,7 +794,9 @@ private fun MainShell(
     app: SafeNetApp,
     session: Session,
     onSignOut: () -> Unit,
-    onAccessibilityChange: (Boolean, Boolean) -> Unit
+    onAccessibilityChange: (Boolean, Boolean) -> Unit,
+    themeMode: String = "system",
+    onThemeModeChange: (String) -> Unit = {}
 ) {
     var tab by remember { mutableStateOf(Tab.HOME) }
     // Bumped by a logo triple-tap; Home consumes it once (silent SOS).
@@ -796,14 +841,14 @@ private fun MainShell(
         else -> "Protected · your circle is one voice away"
     }
     val navColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = if (hc) Color.Black else Mint,
-        selectedTextColor = if (hc) Color.Black else Mint,
+        selectedIconColor = accentColor(),
+        selectedTextColor = accentColor(),
         indicatorColor = if (hc) Color.LightGray else Teal.copy(alpha = 0.28f),
         unselectedIconColor = if (hc) Color.Black else Muted,
         unselectedTextColor = if (hc) Color.Black else Muted
     )
     Scaffold(
-        containerColor = if (hc) Color.White else NavyDeep,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             PrototypeHeader(
                 statusText = headerStatus,
@@ -812,8 +857,8 @@ private fun MainShell(
         },
         bottomBar = {
             NavigationBar(
-                containerColor = if (hc) Color.White else NavyMid.copy(alpha = 0.96f),
-                contentColor = if (hc) Color.Black else Ink
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                contentColor = if (hc) Color.Black else inkColor()
             ) {
                 NavigationBarItem(tab == Tab.HOME, { tab = Tab.HOME },
                     icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") },
@@ -843,7 +888,7 @@ private fun MainShell(
                     )
                     Tab.GUARDIANS -> GuardiansScreen(app, session)
                     Tab.JOURNEY -> JourneyScreen(app, session)
-                    Tab.MORE -> MoreScreen(app, session, onSignOut, onAccessibilityChange)
+                    Tab.MORE -> MoreScreen(app, session, onSignOut, onAccessibilityChange, themeMode, onThemeModeChange)
                 }
             }
         }
@@ -861,10 +906,10 @@ private fun SectionCard(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (hc) Color.White else GlassFill,
-            contentColor = if (hc) Color.Black else Ink
+            containerColor = if (hc) Color.White else glassFillColor(),
+            contentColor = if (hc) Color.Black else inkColor()
         ),
-        border = BorderStroke(1.dp, if (hc) Color.Black else GlassLine),
+        border = BorderStroke(1.dp, if (hc) Color.Black else glassLineColor()),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -901,6 +946,7 @@ private fun lastKnownFix(context: Context): LocationFix? {
 }
 
 // ---------------------------------------------------------------- home
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeScreen(
     app: SafeNetApp,
@@ -1130,8 +1176,15 @@ private fun HomeScreen(
         }
     }
 
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val pagePadding = when {
+        screenWidthDp < 360 -> 12.dp
+        screenWidthDp > 600 -> 24.dp
+        else -> 16.dp
+    }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = pagePadding, vertical = 12.dp)
     ) {
         // ---- hero safety status ----
         val name = app.localStore.displayName.ifBlank { session.email ?: session.phone ?: "friend" }
@@ -1147,8 +1200,8 @@ private fun HomeScreen(
                 .tripleTap { tripleTapSos() },
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(
-                containerColor = if (isHighContrast()) Color.White else GlassFillStrong,
-                contentColor = if (isHighContrast()) Color.Black else Ink
+                containerColor = if (isHighContrast()) Color.White else glassFillStrongColor(),
+                contentColor = if (isHighContrast()) Color.Black else inkColor()
             ),
             border = BorderStroke(
                 1.dp,
@@ -1195,7 +1248,10 @@ private fun HomeScreen(
                     color = mutedColor()
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     StatusChip("${guardians.size} guardians", Mint)
                     StatusChip(
                         if (journeyActive) "Journey on" else "Journey off",
@@ -1217,6 +1273,15 @@ private fun HomeScreen(
                 }
             }
         }
+
+        IrisAgentCard(
+            app = app,
+            fix = fix,
+            guardianCount = guardians.size,
+            activeIncident = activeIncident != null,
+            dispatchCount = dispatchRecords.size,
+            onOpenSetup = onOpenMore
+        )
 
         if (fallDeadlineMs > nowMs) {
             val fallSecondsLeft = ((fallDeadlineMs - nowMs) / 1_000L).coerceAtLeast(0L)
@@ -1310,61 +1375,47 @@ private fun HomeScreen(
                     fix = fix!!,
                     trail = app.localStore.trail(),
                     zones = app.localStore.zones(),
-                    mapHeight = 380.dp
-                )
-                Text(
-                    "OpenStreetMap: you, your trail and safety zones. " +
-                        "Download this area once and the map keeps working offline.",
-                    style = MaterialTheme.typography.bodyMedium
+                    mapHeight = (screenWidthDp * 0.82f).dp.coerceIn(260.dp, 380.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusChip(
-                        if (tileStatus.tileCount > 0) "Offline map ready" else "Offline map not saved",
-                        if (tileStatus.tileCount > 0) Mint else Amber
-                    )
-                    StatusChip("Tap expand for full map", Mint)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Offline tiles: ${tileStatus.tileCount} cached " +
-                        "(${"%.1f".format(tileStatus.megabytes)} MB, limit 25 MB)",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                if (tileMessage != null) Text(tileMessage!!, color = accentColor())
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    OutlinedButton(
                         onClick = { downloadTiles() },
-                        enabled = !tileBusy
+                        enabled = !tileBusy,
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         if (tileBusy) CircularProgressIndicator(Modifier.size(18.dp))
-                        else Text("Download current area")
+                        else Text(
+                            if (tileStatus.tileCount > 0) "Offline map saved ✓"
+                            else "Save offline map",
+                            maxLines = 1
+                        )
                     }
-                    OutlinedButton(onClick = { showFullMap = true }) {
+                    Button(
+                        onClick = { showFullMap = true },
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
                         Icon(Icons.Filled.Fullscreen, contentDescription = null,
                             modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Expand")
+                        Text("Full map", maxLines = 1)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            tileStatus = tileCache.clear()
-                            tileMessage = "Offline map tiles cleared."
-                        },
-                        enabled = !tileBusy && tileStatus.tileCount > 0
-                    ) { Text("Clear") }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = {
-                    val uri = Uri.parse("geo:${fix!!.lat},${fix!!.lng}?q=${fix!!.lat},${fix!!.lng}(My location)")
-                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                }) { Text("Open in Maps") }
+                if (tileMessage != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(tileMessage!!, color = accentColor(),
+                        style = MaterialTheme.typography.bodySmall)
+                }
             } else {
                 Text("Location not available yet. Grant permission so guardians can find you during a journey or incident.")
             }
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { requestPermissions() }) { Text("Grant location, mic & notification permission") }
+            if (fix == null) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { requestPermissions() },
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text("Allow location", maxLines = 1) }
+            }
         }
 
         // ---- Guardian Call / Safe Journey action cards ----
@@ -1384,7 +1435,7 @@ private fun HomeScreen(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (isHighContrast()) Color.White else Teal.copy(alpha = 0.22f),
-                    contentColor = if (isHighContrast()) Color.Black else Ink
+                    contentColor = if (isHighContrast()) Color.Black else inkColor()
                 ),
                 border = BorderStroke(1.dp, if (isHighContrast()) Color.Black else Mint.copy(alpha = 0.5f)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -1411,10 +1462,10 @@ private fun HomeScreen(
                 Modifier.weight(1f).clickable { onOpenJourney() },
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isHighContrast()) Color.White else GlassFill,
-                    contentColor = if (isHighContrast()) Color.Black else Ink
+                    containerColor = if (isHighContrast()) Color.White else glassFillColor(),
+                    contentColor = if (isHighContrast()) Color.Black else inkColor()
                 ),
-                border = BorderStroke(1.dp, if (isHighContrast()) Color.Black else GlassLine),
+                border = BorderStroke(1.dp, if (isHighContrast()) Color.Black else glassLineColor()),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -1436,37 +1487,6 @@ private fun HomeScreen(
                     )
                 }
             }
-        }
-
-        // ---- voice test (madad / help / bachao, no alert sent) ----
-        VoiceTestSection(app, onAlertForReal = {
-            createIncident(
-                IncidentLevel.L3, "voice",
-                "Voice test detected help and user confirmed: alert my circle"
-            )
-        })
-
-        // ---- quick stats ----
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            QuickStat(
-                Icons.Filled.Groups, "${guardians.size}", "Guardians in circle",
-                Modifier.weight(1f)
-            ) { onOpenCircle() }
-            QuickStat(
-                Icons.Filled.SmartToy,
-                if (activeIncident != null) "Handling" else "Ready",
-                "Iris assistant",
-                Modifier.weight(1f)
-            )
-            QuickStat(
-                Icons.Filled.LocationOn,
-                if (fix != null) "±%.0f m".format(fix!!.accuracyMeters) else "Off",
-                "Location accuracy",
-                Modifier.weight(1f)
-            )
         }
 
         // ---- Iris control timeline (incident / dispatch) ----
@@ -1516,10 +1536,12 @@ private fun HomeScreen(
             }
         }
 
-        // ---- permissions & hands-free setup checklist ----
-        PermissionsSetupSection(app, onOpenPrivacy = onOpenMore, onOpenCircle = onOpenCircle)
+        TextButton(
+            onClick = onOpenMore,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Setup, permissions & voice test → More") }
 
-        SectionCard("Guardian Call") {
+        if (guardianCallRunning) SectionCard("Guardian Call") {
             Text("SafeNet calls out to you in Hindi. Say \"madad\" for help, or \"main theek hoon\" if you are safe. Silence also alerts your circle.")
             Spacer(Modifier.height(10.dp))
             if (!guardianCallRunning) {
@@ -1667,22 +1689,6 @@ private fun HomeScreen(
             }
         }
 
-        SectionCard("Recent incidents") {
-            if (incidents.isEmpty()) Text("No incidents yet. Stay safe.")
-            incidents.take(5).forEach { inc ->
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("${IncidentLevel.fromValue(inc.level).label} · ${inc.status}",
-                        fontWeight = FontWeight.SemiBold)
-                    Text("${fmtTime(inc.startedAtMs)} · ${inc.triggerType}" +
-                        (inc.standDownReason?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodyMedium)
-                    app.localStore.timeline(inc.id).takeLast(3).forEach { ev ->
-                        Text("• ${ev.message} (${fmtTime(ev.atMs)})",
-                            style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1720,6 +1726,140 @@ private fun speakHindi(context: Context, text: String) {
     }
 }
 
+
+
+/**
+ * Iris — SafeNet's default AI agent (not a separate chatbot). This card
+ * shows what Iris is actually monitoring right now on this phone plus
+ * the backend dispatch queue, with honest limits: automatic call/SMS
+ * to guardians stays provider_pending until a telephony provider is
+ * connected. Monitoring runs only with the user's consent switches and
+ * a visible foreground-service notification; incident actions are
+ * written to the timeline/audit log, and location is shared only with
+ * the user's own circle during a journey/incident.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IrisAgentCard(
+    app: SafeNetApp,
+    fix: LocationFix?,
+    guardianCount: Int,
+    activeIncident: Boolean,
+    dispatchCount: Int,
+    onOpenSetup: () -> Unit
+) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(3_000); tick++ }
+    }
+    val store = app.localStore
+    val guardianModeOn = remember(tick) {
+        store.guardianModeEnabled && (store.voiceTriggerConsent || store.fallDetectionConsent)
+    }
+    val voiceStatus = remember(tick) {
+        context.getSharedPreferences("safenet_voice_status", Context.MODE_PRIVATE)
+            .getString("status", "") ?: ""
+    }
+    val journey = remember(tick) { store.activeJourney() }
+    val queueCount = remember(tick) { store.queue().size }
+    val now = System.currentTimeMillis()
+    val locationAgeMin = fix?.let { ((now - it.atMs) / 60_000L).coerceAtLeast(0L) }
+    val suspicious = when {
+        activeIncident -> "Incident active — Iris is escalating"
+        journey != null && journey.startedAtMs +
+            journey.expectedMinutes * 60_000L < now ->
+            "Journey overdue — check-in needed"
+        fix != null && (locationAgeMin ?: 0L) > 15L ->
+            "Location is stale (${locationAgeMin} min old)"
+        store.lastAutoTrigger.isNotBlank() -> store.lastAutoTrigger
+        else -> "No suspicious signals"
+    }
+    SectionCard("Iris · your safety agent", accent = Mint) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.SmartToy, contentDescription = null,
+                tint = accentColor(), modifier = Modifier.size(26.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        activeIncident -> "Iris is handling your incident"
+                        guardianModeOn -> "Iris is watching over you"
+                        else -> "Iris is ready — turn on Guardian Mode"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    "Default AI agent for SafeNet: voice, fall, journey, " +
+                        "location and guardian escalation in one place.",
+                    style = MaterialTheme.typography.bodySmall, color = mutedColor()
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StatusChip(
+                if (guardianModeOn) "Guardian Mode on" else "Guardian Mode off",
+                if (guardianModeOn) Mint else Amber
+            )
+            StatusChip(
+                when {
+                    voiceStatus.contains("listening", ignoreCase = true) ->
+                        "Voice listening"
+                    store.voiceTriggerConsent -> "Voice armed"
+                    else -> "Voice off"
+                },
+                if (store.voiceTriggerConsent) Mint else Muted
+            )
+            StatusChip(
+                if (store.fallDetectionConsent) "Fall detection on" else "Fall detection off",
+                if (store.fallDetectionConsent) Mint else Muted
+            )
+            StatusChip(
+                when {
+                    fix == null -> "Location off"
+                    (locationAgeMin ?: 0L) <= 2L -> "Location live"
+                    else -> "Location ${locationAgeMin} min old"
+                },
+                if (fix != null && (locationAgeMin ?: 99L) <= 15L) Mint else Amber
+            )
+            StatusChip("$guardianCount guardians", if (guardianCount > 0) Mint else Danger)
+            if (dispatchCount > 0) StatusChip("Dispatch: $dispatchCount steps", Amber)
+            if (queueCount > 0) StatusChip("Sync queue: $queueCount", Amber)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            suspicious,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (suspicious.startsWith("No suspicious")) mutedColor() else Amber,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Protected by design: monitoring only with your consent and a " +
+                "visible notification, every incident action is audit-logged, " +
+                "and location goes only to your circle during a journey or " +
+                "incident — never sold, never ads. Automatic call/SMS to " +
+                "guardians is provider-pending until the telephony provider " +
+                "is connected; until then Iris queues dispatch and you get " +
+                "one-tap SMS/WhatsApp/call buttons.",
+            style = MaterialTheme.typography.bodySmall, color = mutedColor()
+        )
+        if (!guardianModeOn) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenSetup,
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) { Text("Turn on Guardian Mode in setup", maxLines = 1) }
+        }
+    }
+}
 
 // ------------------------------------------------- permissions / setup
 /**
@@ -2503,9 +2643,11 @@ private fun GuardiansScreen(app: SafeNetApp, session: Session) {
                         IncidentLogic.normalizeIndianMobile(phone),
                         relation.ifBlank { "Guardian" }, guardians.size + 1, "invited")
                     app.localStore.saveGuardian(g)
-                    guardians.add(g)
+                    guardians.clear(); guardians.addAll(app.localStore.guardians())
                     name = ""; phone = ""; relation = ""
-                    notice = "${g.name} added locally. Invite syncs to backend when online."
+                    notice = if (app.localStore.guardians().any { it.id == g.id })
+                        "Saved ✓ ${g.name} added to your circle on this phone."
+                    else "Could not save guardian — please try again."
                     scope.launch {
                         val body = JSONObject()
                             .put("id", g.id).put("user_id", session.userId)
@@ -2540,8 +2682,8 @@ private fun GuardiansScreen(app: SafeNetApp, session: Session) {
                     }) { Text("Invite on WhatsApp") }
                     TextButton(onClick = {
                         app.localStore.removeGuardian(g.id)
-                        guardians.remove(g)
-                        notice = "${g.name} removed from your circle on this phone."
+                        guardians.clear(); guardians.addAll(app.localStore.guardians())
+                        notice = "Saved ✓ ${g.name} removed from your circle."
                     }) {
                         Icon(Icons.Filled.Delete, null, tint = Danger)
                         Text("Remove", color = Danger)
@@ -2604,7 +2746,9 @@ private fun JourneyScreen(app: SafeNetApp, session: Session) {
                         journey = j
                         JourneyService.start(context, j.id, null,
                             "Journey to ${j.destination} · expected ${j.expectedMinutes} min")
-                        notice = "Safe Journey started. Monitoring notification is visible."
+                        notice = if (app.localStore.activeJourney()?.id == j.id)
+                            "Saved ✓ Safe Journey started. Monitoring notification is visible."
+                        else "Journey could not be saved — please try again."
                         scope.launch {
                             val body = JSONObject()
                                 .put("id", j.id).put("user_id", session.userId)
@@ -2697,7 +2841,9 @@ private fun MoreScreen(
     app: SafeNetApp,
     session: Session,
     onSignOut: () -> Unit,
-    onAccessibilityChange: (Boolean, Boolean) -> Unit
+    onAccessibilityChange: (Boolean, Boolean) -> Unit,
+    themeMode: String = "system",
+    onThemeModeChange: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2728,7 +2874,10 @@ private fun MoreScreen(
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
-                app.localStore.displayName = displayName
+                app.localStore.displayName = displayName.trim()
+                notice = if (app.localStore.displayName == displayName.trim())
+                    "Saved ✓ Profile name saved on this phone."
+                else "Could not save profile — please try again."
                 scope.launch {
                     val r = app.supabase.upsertProfile(displayName, session.phone)
                     notice = if (r is ApiResult.Ok) "Profile saved to backend."
@@ -2762,8 +2911,11 @@ private fun MoreScreen(
                 if (zoneName.isBlank()) { notice = "Enter a zone name."; return@OutlinedButton }
                 if (fix == null) { notice = "Location not available. Grant permission on Home tab."; return@OutlinedButton }
                 val z = SafetyZone(UUID.randomUUID().toString(), zoneName.trim(), fix.lat, fix.lng, 200)
-                app.localStore.saveZone(z); zones.add(z); zoneName = ""
-                notice = "Zone \"${z.name}\" saved at your current location."
+                app.localStore.saveZone(z)
+                zones.clear(); zones.addAll(app.localStore.zones()); zoneName = ""
+                notice = if (app.localStore.zones().any { it.id == z.id })
+                    "Saved ✓ Zone \"${z.name}\" saved at your current location."
+                else "Could not save zone — please try again."
                 scope.launch {
                     val body = JSONObject().put("id", z.id).put("user_id", session.userId)
                         .put("name", z.name).put("latitude", z.lat).put("longitude", z.lng)
@@ -2807,7 +2959,7 @@ private fun MoreScreen(
                 if (noteText.isBlank()) return@OutlinedButton
                 app.localStore.addEvidenceNote(noteText.trim())
                 notes.clear(); notes.addAll(app.localStore.evidenceNotes())
-                noteText = ""; notice = "Note saved on this phone."
+                noteText = ""; notice = "Saved ✓ Note saved on this phone."
             }) { Text("Save note") }
         }
 
@@ -2822,6 +2974,8 @@ private fun MoreScreen(
                 }
                 Switch(voiceConsent, {
                     voiceConsent = it; app.localStore.voiceTriggerConsent = it
+                    notice = "Saved ✓ Voice trigger consent " +
+                        if (it) "on." else "off."
                 })
             }
             Spacer(Modifier.height(8.dp))
@@ -2831,7 +2985,9 @@ private fun MoreScreen(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
                 app.localStore.triggerPhrase = triggerPhrase.trim()
-                notice = "Trigger phrase saved. Restart monitoring below to apply it."
+                notice = if (app.localStore.triggerPhrase == triggerPhrase.trim())
+                    "Saved ✓ Trigger phrase saved. Restart monitoring below to apply it."
+                else "Could not save trigger phrase — please try again."
             }) { Text("Save trigger phrase") }
             Text(
                 "Wake-phrase honesty: listening uses this phone's speech " +
@@ -2859,6 +3015,8 @@ private fun MoreScreen(
                 }
                 Switch(fallConsent, {
                     fallConsent = it; app.localStore.fallDetectionConsent = it
+                    notice = "Saved ✓ Fall detection consent " +
+                        if (it) "on." else "off."
                 })
             }
             Spacer(Modifier.height(10.dp))
@@ -2937,6 +3095,34 @@ private fun MoreScreen(
                     notice = "Sync finished: $done sent, ${remaining.size} still queued."
                 }
             }) { Text("Sync offline queue now") }
+        }
+
+        SectionCard("Appearance") {
+            Text(
+                "Choose how SafeNet looks. Saved on this phone and applied " +
+                    "to the whole app, including map cards.",
+                style = MaterialTheme.typography.bodyMedium, color = mutedColor()
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("light" to "Light", "dark" to "Dark", "system" to "System")
+                    .forEach { (mode, label) ->
+                        if (themeMode == mode) {
+                            Button(
+                                onClick = { onThemeModeChange(mode) },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text(label, maxLines = 1) }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    onThemeModeChange(mode)
+                                    notice = "Appearance saved: $label theme."
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text(label, maxLines = 1) }
+                        }
+                    }
+            }
         }
 
         SectionCard("Accessibility") {

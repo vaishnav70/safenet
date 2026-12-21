@@ -88,11 +88,34 @@ private val HighContrastColors = lightColorScheme(
     outline = Color.Black, error = Color(0xFFB71C1C), onError = Color.White
 )
 
+private val LightColors = lightColorScheme(
+    primary = TealDark, onPrimary = Color.White,
+    primaryContainer = Color(0xFFCCFBF1), onPrimaryContainer = Color(0xFF04211D),
+    secondary = TealDark, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD7F0EA), onSecondaryContainer = Color(0xFF06302B),
+    tertiary = Color(0xFFB54708), onTertiary = Color.White,
+    background = Color(0xFFF2F7F5), onBackground = Color(0xFF0B2530),
+    surface = Color.White, onSurface = Color(0xFF0B2530),
+    surfaceVariant = Color(0xFFE3EFEA), onSurfaceVariant = Color(0xFF41606B),
+    surfaceTint = TealDark,
+    outline = Color(0xFFB9D6D0), outlineVariant = Color(0xFFD5E6E1),
+    error = Color(0xFFB42318), onError = Color.White,
+    errorContainer = Color(0xFFFEE4E2), onErrorContainer = Color(0xFF7A271A)
+)
+
 @Composable
-fun SafeNetTheme(largeText: Boolean, highContrast: Boolean, content: @Composable () -> Unit) {
-    // Default look is the prototype dark-glass theme regardless of system
-    // setting; high contrast remains an explicit accessibility override.
-    val colors = if (highContrast) HighContrastColors else PrototypeColors
+fun SafeNetTheme(
+    largeText: Boolean,
+    highContrast: Boolean,
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    // User-chosen Light / Dark / System; high contrast overrides both.
+    val colors = when {
+        highContrast -> HighContrastColors
+        darkTheme -> PrototypeColors
+        else -> LightColors
+    }
     val scale = if (largeText) 1.25f else 1f
     val base = Typography()
     fun TextStyle.scaled() = copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)

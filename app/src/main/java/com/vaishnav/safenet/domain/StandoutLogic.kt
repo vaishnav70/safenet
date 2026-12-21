@@ -569,6 +569,7 @@ object MapHtml {
 <div id="attr">&copy; OpenStreetMap contributors</div>
 <script>
 var centreLat=$cLat, centreLng=$cLng, zoom=$safeZoom;
+var follow=true;
 var meLat=$cLat, meLng=$cLng, accuracyMeters=$accuracy;
 var trail=[$trailJs];
 var zones=[$zonesJs];
@@ -593,10 +594,16 @@ function setZoom(z){
 }
 window.__safenetSetZoom=function(z){ setZoom(z); };
 window.__safenetZoomBy=function(d){ setZoom(zoom+d); };
-window.__safenetRecentre=function(){ centreLat=meLat; centreLng=meLng; render(); };
+window.__safenetRecentre=function(){ follow=true; centreLat=meLat; centreLng=meLng; render(); };
+window.__safenetUpdate=function(lat,lng,acc,newTrail){
+  meLat=lat; meLng=lng; accuracyMeters=acc;
+  if(newTrail) trail=newTrail;
+  if(follow){ centreLat=lat; centreLng=lng; }
+  render();
+};
 function render(){
   var W=window.innerWidth,H=window.innerHeight;
-  if(W<=0||H<=0) return;
+  if(W<=0||H<=0){ setTimeout(render,300); return; }
   var c=project(centreLat,centreLng,zoom);
   var originX=c[0]-W/2, originY=c[1]-H/2;
   var maxTile=Math.pow(2,zoom)-1;
@@ -653,7 +660,7 @@ function render(){
   svg.setAttribute('viewBox','0 0 '+W+' '+H);
   svg.innerHTML=s;
 }
-function panBy(dx,dy){
+function panBy(dx,dy){ follow=false;
   var c=project(centreLat,centreLng,zoom); var n=Math.pow(2,zoom)*256;
   var nx=c[0]-dx, ny=Math.max(0,Math.min(n,c[1]-dy));
   centreLng=((nx/n*360-180+540)%360)-180;
@@ -702,7 +709,7 @@ map.addEventListener('wheel',function(e){
   e.preventDefault(); setZoom(zoom+(e.deltaY<0?1:-1));
 },{passive:false});
 window.onresize=render;
-render();
+render(); setTimeout(render,150); setTimeout(render,600);
 </script></body></html>
 """.trimIndent()
     }

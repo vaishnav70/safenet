@@ -10,6 +10,7 @@ import com.vaishnav.safenet.domain.MapHtml
 import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.MapZone
 import com.vaishnav.safenet.domain.AppVersion
+import com.vaishnav.safenet.domain.ThemeModeLogic
 import com.vaishnav.safenet.domain.TileLogic
 import com.vaishnav.safenet.domain.UpdateLogic
 import com.vaishnav.safenet.domain.WakePhrase
@@ -235,6 +236,15 @@ class StandoutLogicTest {
         assertFalse(html.contains("googleapis"))    // no paid/keyed map service
     }
 
+    @Test fun mapHtml_liveUpdateHookFollowsWithoutReload() {
+        val html = MapHtml.build(centreLat = 28.6139, centreLng = 77.2090)
+        // Live GPS is pushed into the running page; no HTML rebuild/reload.
+        assertTrue(html.contains("__safenetUpdate"))
+        assertTrue(html.contains("follow=true"))
+        assertTrue(html.contains("follow=false")) // manual pan stops following
+        assertTrue(html.contains("setTimeout(render,300)")) // zero-size retry
+    }
+
     @Test fun mapHtml_safePointsAccuracyPinchAndNoCdn() {
         val html = MapHtml.build(
             centreLat = 28.6139, centreLng = 77.2090, zoom = 99, // clamped
@@ -324,9 +334,19 @@ class StandoutLogicTest {
     }
 
     // ------------------------------------------------------------- update
-    @Test fun update_currentVersionIs120Code3() {
-        assertEquals(3, AppVersion.VERSION_CODE)
-        assertEquals("1.2.0", AppVersion.VERSION_NAME)
+    @Test fun themeMode_normalizesAndResolves() {
+        assertEquals("system", ThemeModeLogic.normalize(null))
+        assertEquals("system", ThemeModeLogic.normalize("bogus"))
+        assertEquals("light", ThemeModeLogic.normalize("LIGHT"))
+        assertFalse(ThemeModeLogic.isDark("light", systemDark = true))
+        assertTrue(ThemeModeLogic.isDark("dark", systemDark = false))
+        assertTrue(ThemeModeLogic.isDark("system", systemDark = true))
+        assertFalse(ThemeModeLogic.isDark(null, systemDark = false))
+    }
+
+    @Test fun update_currentVersionIs130Code6() {
+        assertEquals(6, AppVersion.VERSION_CODE)
+        assertEquals("1.3.0", AppVersion.VERSION_NAME)
     }
 
     @Test fun update_parsesVersionJsonAndCompares() {

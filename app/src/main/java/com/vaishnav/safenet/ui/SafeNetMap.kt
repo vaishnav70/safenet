@@ -63,7 +63,6 @@ import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.MapZone
 import com.vaishnav.safenet.domain.TileLogic
 import java.io.FileInputStream
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 private val MapTeal = Color(0xFF0D9488)
@@ -130,23 +129,23 @@ fun SafeNetMap(
     var retryKey by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    // Rebuild only when the centre moves meaningfully or overlays change,
-    // so panning/pinching in the WebView is not reset on every GPS tick.
-    // Zoom is read (not a key): +/- and pinch drive the live page via JS
-    // and only seed the next rebuild (retry / recentre on a new fix).
-    val centreKey = String.format(Locale.US, "%.4f,%.4f", fix.lat, fix.lng)
-    val html = remember(centreKey, trail, zones, safePoints, retryKey) {
+    // Load the page ONCE per retry. Live GPS/trail updates are pushed
+    // into the running page via __safenetUpdate below — rebuilding the
+    // HTML on every GPS tick used to reload the WebView constantly, so
+    // tiles never finished loading and the map looked dead.
+    val initialFix = remember { fix }
+    val html = remember(retryKey) {
         MapHtml.build(
-            centreLat = fix.lat,
-            centreLng = fix.lng,
-            zoom = zoom,
+            centreLat = initialFix.lat,
+            centreLng = initialFix.lng,
+            zoom = TileLogic.DEFAULT_MAP_ZOOM,
             trail = trail.map { MapPoint(it.lat, it.lng) },
             zones = zones.map { MapZone(it.lat, it.lng, it.radiusMeters, it.name) },
             safePoints = safePoints,
-            accuracyMeters = fix.accuracyMeters.toDouble()
+            accuracyMeters = initialFix.accuracyMeters.toDouble()
         )
     }
-    val loadKey = "$retryKey|${html.hashCode()}"
+    val loadKey = "$retryKey"
 
     // Grace period for slow networks before declaring "no tiles".
     LaunchedEffect(retryKey) {
@@ -160,6 +159,19 @@ fun SafeNetMap(
         tilesFailed = tilesFailed,
         waitedLongEnough = waitedLongEnough
     )
+
+    // Push live position + trail into the page without reloading it.
+    LaunchedEffect(fix.atMs, trail.size, webViewRef, showFallback) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (showFallback) return@LaunchedEffect
+        val trailJs = trail.takeLast(200)
+            .joinToString(",", "[", "]") { "[${it.lat},${it.lng}]" }
+        wv.evaluateJavascript(
+            "window.__safenetUpdate && window.__safenetUpdate(" +
+                "${fix.lat},${fix.lng},${fix.accuracyMeters},$trailJs)",
+            null
+        )
+    }
 
     fun changeZoom(delta: Int) {
         zoom = TileLogic.clampZoom(zoom + delta)
@@ -250,7 +262,20 @@ fun SafeNetMap(
                             ),
                             "SafeNetMapBridge"
                         )
+                        setOnTouchListener { v, _ ->
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            false
+                        }
                         webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                view?.evaluateJavascript(
+                                    "window.__safenetUpdate && " +
+                                        "window.__safenetUpdate(${initialFix.lat},${initialFix.lng}," +
+                                        "${initialFix.accuracyMeters},null)",
+                                    null
+                                )
+                            }
+
                             override fun shouldInterceptRequest(
                                 view: WebView?,
                                 request: WebResourceRequest?
