@@ -21,25 +21,25 @@ class LocalStore(context: Context) {
         get() = safeBoolean("high_contrast")
         set(v) { prefs.edit().putBoolean("high_contrast", v).commit() }
     var triggerPhrase: String
-        get() = prefs.optString("trigger_phrase", "SafeNet madad") ?: "SafeNet madad"
+        get() = safeString("trigger_phrase") ?: "SafeNet madad"
         set(v) { prefs.edit().putString("trigger_phrase", v).commit() }
     var voiceTriggerConsent: Boolean
-        get() = prefs.getBoolean("voice_consent", false)
+        get() = safeBoolean("voice_consent")
         set(v) { prefs.edit().putBoolean("voice_consent", v).commit() }
     /** "system" | "light" | "dark" — persisted appearance choice. */
     var themeMode: String
         get() = com.vaishnav.safenet.domain.ThemeModeLogic.normalize(
-            prefs.optString("theme_mode", "system"))
+            safeString("theme_mode") ?: "system")
         set(v) { prefs.edit().putString(
             "theme_mode",
             com.vaishnav.safenet.domain.ThemeModeLogic.normalize(v)
         ).commit() }
     var displayName: String
-        get() = prefs.optString("display_name", "") ?: ""
+        get() = safeString("display_name") ?: ""
         set(v) { prefs.edit().putString("display_name", v).commit() }
     /** Accelerometer fall detection consent (off by default). */
     var fallDetectionConsent: Boolean
-        get() = prefs.getBoolean("fall_consent", false)
+        get() = safeBoolean("fall_consent")
         set(v) { prefs.edit().putBoolean("fall_consent", v).commit() }
     /**
      * Guardian Mode: the user explicitly turned on hands-free monitoring
@@ -48,7 +48,7 @@ class LocalStore(context: Context) {
      * reboot / app update; it is cleared when the user stops monitoring.
      */
     var guardianModeEnabled: Boolean
-        get() = prefs.getBoolean("guardian_mode_enabled", false)
+        get() = safeBoolean("guardian_mode_enabled")
         set(v) { prefs.edit().putBoolean("guardian_mode_enabled", v).commit() }
     /**
      * Direct-SMS consent (off by default). Even with the Android SEND_SMS
@@ -58,17 +58,17 @@ class LocalStore(context: Context) {
      * the exact wording the UI must show before turning this on.
      */
     var smsFallbackConsent: Boolean
-        get() = prefs.getBoolean("sms_fallback_consent", false)
+        get() = safeBoolean("sms_fallback_consent")
         set(v) { prefs.edit().putBoolean("sms_fallback_consent", v).commit() }
 
     // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
     /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */
     var pendingFallDeadlineMs: Long
-        get() = prefs.optLong("pending_fall_deadline", 0L)
+        get() = safeLong("pending_fall_deadline")
         set(v) = prefs.edit().putLong("pending_fall_deadline", v).apply()
     /** Last automatic trigger message for the UI status line. */
     var lastAutoTrigger: String
-        get() = prefs.optString("last_auto_trigger", "") ?: ""
+        get() = safeString("last_auto_trigger") ?: ""
         set(v) = prefs.edit().putString("last_auto_trigger", v).apply()
     /**
      * Incident Iris is currently handling automatically (fall expiry /
@@ -77,10 +77,10 @@ class LocalStore(context: Context) {
      * takeover instead of silently dropping it. Cleared on stand-down.
      */
     var takeoverIncidentId: String
-        get() = prefs.optString("takeover_incident_id", "") ?: ""
+        get() = safeString("takeover_incident_id") ?: ""
         set(v) = prefs.edit().putString("takeover_incident_id", v).apply()
     var takeoverStartedAtMs: Long
-        get() = prefs.optLong("takeover_started_at", 0L)
+        get() = safeLong("takeover_started_at")
         set(v) = prefs.edit().putLong("takeover_started_at", v).apply()
 
     // ---- Iris dispatch records ----
@@ -159,8 +159,8 @@ class LocalStore(context: Context) {
     }
 
     // ---- journey ----
-    fun activeJourney(): Journey? {
-        val s = prefs.optString("journey", null) ?: return null
+    fun activeJourney(): Journey? = try {
+        val s = safeString("journey") ?: return null
         val o = JSONObject(s)
         val j = Journey(o.optString("id"), o.optString("dest"), o.optInt("mins"),
             o.optLong("started"), o.optString("status", "active"))
@@ -257,7 +257,7 @@ class LocalStore(context: Context) {
         .putString("last_fix", "${fix.lat},${fix.lng},${fix.accuracyMeters},${fix.atMs}").apply()
 
     fun lastFix(): LocationFix? {
-        val s = prefs.optString("last_fix", null) ?: return null
+        val s = safeString("last_fix") ?: return null
         val p = s.split(","); if (p.size != 4) return null
         return try {
             LocationFix(p[0].toDouble(), p[1].toDouble(), p[2].toFloat(), p[3].toLong())
@@ -268,9 +268,11 @@ class LocalStore(context: Context) {
         try { prefs.getBoolean(key, false) } catch (e: Exception) { false }
     private fun safeString(key: String): String? =
         try { prefs.getString(key, null) } catch (e: Exception) { null }
+    private fun safeLong(key: String): Long =
+        try { prefs.getLong(key, 0L) } catch (e: Exception) { 0L }
 
     private fun readArray(key: String): List<JSONObject> {
-        val s = prefs.optString(key, null) ?: return emptyList()
+        val s = safeString(key) ?: return emptyList()
         return try {
             val arr = JSONArray(s)
             (0 until arr.length()).mapNotNull {

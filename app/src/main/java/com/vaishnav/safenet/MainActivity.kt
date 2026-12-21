@@ -1759,8 +1759,10 @@ private fun IrisAgentCard(
         store.guardianModeEnabled && (store.voiceTriggerConsent || store.fallDetectionConsent)
     }
     val voiceStatus = remember(tick) {
-        context.getSharedPreferences("safenet_voice_status", Context.MODE_PRIVATE)
-            .getString("status", "") ?: ""
+        runCatching {
+            context.getSharedPreferences("safenet_voice_status", Context.MODE_PRIVATE)
+                .getString("status", "") ?: ""
+        }.getOrDefault("")
     }
     val journey = remember(tick) { store.activeJourney() }
     val queueCount = remember(tick) { store.queue().size }
@@ -2246,16 +2248,16 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
         context.getSharedPreferences("safenet_ui", Context.MODE_PRIVATE)
     }
     var language by remember {
-        mutableStateOf(prefs.getString("voice_test_language", "hi-IN") ?: "hi-IN")
+        mutableStateOf(runCatching { prefs.getString("voice_test_language", "hi-IN") }.getOrNull() ?: "hi-IN")
     }
     var listening by remember { mutableStateOf(false) }
     var lastHeard by remember {
-        mutableStateOf(prefs.getString("voice_last_heard", "") ?: "")
+        mutableStateOf(runCatching { prefs.getString("voice_last_heard", "") }.getOrNull() ?: "")
     }
     var alternatives by remember { mutableStateOf<List<String>>(emptyList()) }
     var errorReason by remember { mutableStateOf<String?>(null) }
     var resultText by remember {
-        mutableStateOf(prefs.getString("voice_last_result", "") ?: "")
+        mutableStateOf(runCatching { prefs.getString("voice_last_result", "") }.getOrNull() ?: "")
     }
     var helpDetected by remember { mutableStateOf(false) }
     var micTick by remember { mutableIntStateOf(0) }
@@ -2274,9 +2276,9 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
             "safenet_voice_status", Context.MODE_PRIVATE
         )
         Triple(
-            voicePrefs.getString("status", "") ?: "",
-            voicePrefs.getString("last_heard", "") ?: "",
-            voicePrefs.getString("last_error", "") ?: ""
+            runCatching { voicePrefs.getString("status", "") }.getOrNull() ?: "",
+            runCatching { voicePrefs.getString("last_heard", "") }.getOrNull() ?: "",
+            runCatching { voicePrefs.getString("last_error", "") }.getOrNull() ?: ""
         )
     }
     LaunchedEffect(Unit) {

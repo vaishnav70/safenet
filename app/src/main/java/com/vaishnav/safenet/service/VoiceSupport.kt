@@ -53,9 +53,9 @@ object VoiceStatusStore {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun read(context: Context): Snapshot {
+    fun read(context: Context): Snapshot = try {
         val p = prefs(context)
-        return Snapshot(
+        Snapshot(
             status = p.getString(KEY_STATUS, "") ?: "",
             listening = p.getBoolean(KEY_LISTENING, false),
             mode = p.getString(KEY_MODE, "OFF") ?: "OFF",
@@ -65,6 +65,9 @@ object VoiceStatusStore {
             lastErrorCode = p.getInt(KEY_LAST_ERROR_CODE, 0),
             updatedAtMs = p.getLong(KEY_UPDATED_AT, 0L)
         )
+    } catch (e: Exception) {
+        // Corrupted / type-mismatched prefs must never crash startup.
+        Snapshot("", false, "OFF", "", 0L, "", 0, 0L)
     }
 
     fun setStatus(context: Context, status: String, listening: Boolean, mode: String) {
