@@ -36,12 +36,27 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Decode SafeNet signing keystore
+        env:
+          SAFENET_KEYSTORE_BASE64: ${{ secrets.SAFENET_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$SAFENET_KEYSTORE_BASE64" ]; then
+            echo "::error::SAFENET_KEYSTORE_BASE64 secret is missing. Add the 4 signing secrets first."
+            exit 1
+          fi
+          echo "$SAFENET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/safenet-upload.jks"
+          echo "SAFENET_KEYSTORE_PATH=$RUNNER_TEMP/safenet-upload.jks" >> "$GITHUB_ENV"
+
       - name: Generate Gradle wrapper
         run: |
           gradle wrapper --gradle-version 8.13 --distribution-type bin
           chmod +x gradlew
 
-      - name: Build debug APK
+      - name: Build signed APK
+        env:
+          SAFENET_KEYSTORE_PASSWORD: ${{ secrets.SAFENET_KEYSTORE_PASSWORD }}
+          SAFENET_KEY_ALIAS: ${{ secrets.SAFENET_KEY_ALIAS }}
+          SAFENET_KEY_PASSWORD: ${{ secrets.SAFENET_KEY_PASSWORD }}
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Prepare SafeNet.apk
@@ -61,8 +76,9 @@ jobs:
           tag_name: apk-latest
           name: SafeNet latest APK
           body: |
-            Latest SafeNet Android debug APK, built automatically by GitHub Actions from main.
+            Latest SafeNet Android APK, built automatically by GitHub Actions from main.
             Download SafeNet.apk below and install it on your Android phone.
+            Signed with the permanent SafeNet key, so updates install over the old app.
             Android will ask you to allow installing from your browser/files app the first time.
           files: SafeNet.apk
           overwrite_files: true
