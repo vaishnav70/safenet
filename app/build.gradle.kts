@@ -12,8 +12,8 @@ android {
         applicationId = "com.vaishnav.safenet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
@@ -39,6 +39,12 @@ android {
                 storePassword = System.getenv("SAFENET_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("SAFENET_KEY_ALIAS")
                 keyPassword = System.getenv("SAFENET_KEYSTORE_PASSWORD")
+                // Maximum installer compatibility: sign with v1+v2+v3.
+                // v2-only APKs can show generic "App not installed" on some
+                // OEM installers / older Android versions.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

@@ -1,6 +1,1 @@
-{
-  "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 1.2.1: permanent APK signing so updates install over the old app and your data stays. First signed APK may need one uninstall if your current app was signed with a temporary debug key; after that, updates overlay normally. Includes 1.2.0 prototype UI, in-app map, voice/fall hands-free fixes.",
-  "versionCode": 4,
-  "versionName": "1.2.1"
-}
+{"apkUrl":"https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk","changelog":"SafeNet 1.2.2: APK now signed with v1+v2+v3 for maximum installer compatibility (fixes generic 'App not installed' on some phones). Permanent signing key unchanged, so updates install over the old app and your data stays. Includes 1.2.0 prototype UI, in-app map, voice/fall hands-free fixes.","versionCode":5,"versionName":"1.2.2"}
