@@ -1,5 +1,6 @@
 package com.vaishnav.safenet.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Canvas
@@ -8,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,10 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -52,16 +52,41 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.vaishnav.safenet.data.LocationFix
 import com.vaishnav.safenet.data.SafetyZone
-import com.vaishnav.safenet.data.TileCache
 import com.vaishnav.safenet.domain.MapFallbackLogic
 import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.TileCoord
 import com.vaishnav.safenet.domain.TileLogic
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.offline.OfflineManager
+import org.maplibre.android.offline.OfflineRegion
+import org.maplibre.android.offline.OfflineRegionError
+import org.maplibre.android.offline.OfflineRegionStatus
+import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 
 private val MapTeal = Color(0xFF0D9488)
 private val MapDarkTeal = Color(0xFF0B5563)
@@ -69,13 +94,17 @@ private val MapBackground = Color(0xFFE8F0EE)
 private val MapTrailRed = Color(0xFFE11D48)
 private val MapSafeGreen = Color(0xFF16A34A)
 
+/** Free, no key, no billing: OpenFreeMap vector style (OSM data). */
+const val SAFENET_MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+const val SAFENET_MAP_FALLBACK_STYLE_URL = "https://demotiles.maplibre.org/style.json"
+
 /**
- * Native map (1.6.0): NO WebView. CARTO/OSM tiles are drawn directly on
- * Compose Canvas from the offline cache first, then network. The 1.5.0
- * WebView showed a raw "Web page not available / data:text/html" error
- * page on Vaishnav's phone even with 99 offline tiles cached; a native
- * renderer cannot show a browser error page, and cached tiles always
- * draw. If no tile loads, a clean fallback panel offers Retry/Open Maps.
+ * Real map (1.8.0): MapLibre Android SDK (open source, no API key, no
+ * billing) + OpenFreeMap style. Google Maps offline data is proprietary
+ * and cannot be reused, and the old raster tiles showed nothing on
+ * Vaishnav's phone, so the primary map is now a proper vector map SDK.
+ * If the style fails twice, a clean fallback panel + canvas position
+ * view + Open in Google Maps is shown instead of a blank box.
  */
 @Composable
 fun SafeNetMap(
@@ -87,54 +116,120 @@ fun SafeNetMap(
     mapHeight: Dp? = 340.dp
 ) {
     val context = LocalContext.current
-    val tileCache = remember { TileCache(context) }
-    var zoom by remember { mutableIntStateOf(TileLogic.DEFAULT_MAP_ZOOM) }
-    var retryKey by remember { mutableIntStateOf(0) }
-    var tileBitmaps by remember { mutableStateOf<Map<TileCoord, ImageBitmap>>(emptyMap()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var loadState by remember { mutableStateOf("loading") } // loading|ok|none
+    var retryKey by remember { mutableIntStateOf(0) }
+    var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var styleRef by remember { mutableStateOf<Style?>(null) }
+    var zoomLabel by remember { mutableIntStateOf(TileLogic.DEFAULT_MAP_ZOOM) }
 
-    BoxWithConstraints(
+    val mapView = remember(retryKey) {
+        runCatching { MapLibre.getInstance(context) }
+        MapView(context).apply { onCreate(null) }
+    }
+    DisposableEffect(mapView, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            runCatching {
+                when (event) {
+                    Lifecycle.Event.ON_START -> mapView.onStart()
+                    Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                    Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                    Lifecycle.Event.ON_STOP -> mapView.onStop()
+                    else -> Unit
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
+        }
+    }
+
+    fun applyOverlays(style: Style) {
+        runCatching {
+            fun upsert(id: String, fc: FeatureCollection) {
+                val existing = style.getSourceAs<GeoJsonSource>(id)
+                if (existing != null) existing.setGeoJson(fc)
+                else style.addSource(GeoJsonSource(id, fc))
+            }
+            upsert("safenet-trail", FeatureCollection.fromFeatures(
+                if (trail.size > 1) listOf(Feature.fromGeometry(LineString.fromLngLats(
+                    trail.filter { TileLogic.isValidLatLng(it.lat, it.lng) }
+                        .map { Point.fromLngLat(it.lng, it.lat) })))
+                else emptyList()))
+            if (style.getLayer("safenet-trail-line") == null) style.addLayer(
+                LineLayer("safenet-trail-line", "safenet-trail")
+                    .withProperties(lineColor("#E11D48"), lineWidth(4f)))
+            upsert("safenet-zones", FeatureCollection.fromFeatures(
+                zones.filter { TileLogic.isValidLatLng(it.lat, it.lng) }
+                    .map { Feature.fromGeometry(Point.fromLngLat(it.lng, it.lat)) }))
+            if (style.getLayer("safenet-zones-circle") == null) style.addLayer(
+                CircleLayer("safenet-zones-circle", "safenet-zones").withProperties(
+                    circleRadius(26f), circleColor("#0D9488"),
+                    circleStrokeColor("#0B5563"), circleStrokeWidth(2f)))
+            upsert("safenet-safe", FeatureCollection.fromFeatures(
+                safePoints.filter { TileLogic.isValidLatLng(it.lat, it.lng) }
+                    .map { Feature.fromGeometry(Point.fromLngLat(it.lng, it.lat)) }))
+            if (style.getLayer("safenet-safe-circle") == null) style.addLayer(
+                CircleLayer("safenet-safe-circle", "safenet-safe").withProperties(
+                    circleRadius(10f), circleColor("#16A34A"),
+                    circleStrokeColor("#FFFFFF"), circleStrokeWidth(2.5f)))
+            upsert("safenet-me", FeatureCollection.fromFeature(
+                Feature.fromGeometry(Point.fromLngLat(fix.lng, fix.lat))))
+            if (style.getLayer("safenet-me-circle") == null) style.addLayer(
+                CircleLayer("safenet-me-circle", "safenet-me").withProperties(
+                    circleRadius(11f), circleColor("#0D9488"),
+                    circleStrokeColor("#FFFFFF"), circleStrokeWidth(3f)))
+        }
+    }
+
+    LaunchedEffect(mapView) {
+        loadState = "loading"
+        mapView.getMapAsync { map ->
+            mapRef = map
+            map.uiSettings.isCompassEnabled = true
+            map.uiSettings.isAttributionEnabled = true
+            map.uiSettings.isLogoEnabled = false
+            map.cameraPosition = CameraPosition.Builder()
+                .target(LatLng(fix.lat, fix.lng))
+                .zoom(TileLogic.DEFAULT_MAP_ZOOM.toDouble()).build()
+            map.addOnCameraIdleListener {
+                zoomLabel = map.cameraPosition.zoom.toInt()
+            }
+            var triedFallback = false
+            mapView.addOnDidFailLoadingMapListener {
+                if (!triedFallback) {
+                    triedFallback = true
+                    map.setStyle(Style.Builder().fromUri(SAFENET_MAP_FALLBACK_STYLE_URL)) { style ->
+                        styleRef = style; loadState = "ok"; applyOverlays(style)
+                    }
+                } else loadState = "none"
+            }
+            map.setStyle(Style.Builder().fromUri(SAFENET_MAP_STYLE_URL)) { style ->
+                styleRef = style; loadState = "ok"; applyOverlays(style)
+            }
+        }
+    }
+    // Keep marker/trail live and camera following fresh fixes.
+    LaunchedEffect(fix, trail, zones, safePoints, styleRef) {
+        styleRef?.let { applyOverlays(it) }
+    }
+    LaunchedEffect(fix) {
+        mapRef?.animateCamera(CameraUpdateFactory.newLatLng(LatLng(fix.lat, fix.lng)))
+    }
+
+    Box(
         modifier = modifier.fillMaxWidth()
             .then(if (mapHeight != null) Modifier.height(mapHeight) else Modifier.fillMaxHeight())
             .clip(RoundedCornerShape(20.dp))
             .border(1.dp, GlassBorderStrong, RoundedCornerShape(20.dp))
             .background(MapBackground)
     ) {
-        val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.toPx() }.toDouble()
-        val heightPx = with(density) { maxHeight.toPx() }.toDouble()
-        val centreTile = TileLogic.latLngToTile(fix.lat, fix.lng, zoom)
-
-        LaunchedEffect(centreTile, zoom, retryKey, widthPx.toInt(), heightPx.toInt()) {
-            if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
-            loadState = "loading"
-            val visible = TileLogic.visibleTiles(fix.lat, fix.lng, zoom, widthPx, heightPx)
-            val loaded = coroutineScope {
-                visible.map { vt ->
-                    async { vt.coord to tileCache.loadTileBitmap(vt.coord)?.asImageBitmap() }
-                }.awaitAll()
-            }.mapNotNull { (c, b) -> b?.let { c to it } }.toMap()
-            tileBitmaps = loaded
-            loadState = if (loaded.isNotEmpty()) "ok" else "none"
-        }
-
-        SafeNetMapCanvas(fix, trail, zones, Modifier.fillMaxSize(), safePoints, zoom, tileBitmaps)
-
-        Text(
-            when (loadState) {
-                "ok" -> "● Map · OSM · CARTO (${tileBitmaps.size} tiles)"
-                "none" -> "Map tiles unavailable"
-                else -> "Loading map…"
-            },
-            modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
-                .clip(RoundedCornerShape(50))
-                .background(NavyDeep.copy(alpha = 0.82f))
-                .border(1.dp, GlassLine, RoundedCornerShape(50))
-                .padding(horizontal = 10.dp, vertical = 5.dp),
-            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Mint
-        )
-
-        if (loadState == "none") {
+        if (loadState != "none") {
+            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+        } else {
+            SafeNetMapCanvas(fix, trail, zones, Modifier.fillMaxSize(), safePoints)
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -143,9 +238,9 @@ fun SafeNetMap(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Map tiles could not load", fontWeight = FontWeight.Bold, color = MapDarkTeal)
+                Text("Map could not load", fontWeight = FontWeight.Bold, color = MapDarkTeal)
                 Text("Your position, trail and zones are still shown. " +
-                    "Check internet, or download this area once for offline tiles.",
+                    "Check internet once — the free map then works offline in this area.",
                     fontSize = 12.sp, color = Color(0xFF444444))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { retryKey++ }) { Text("Retry") }
@@ -159,18 +254,87 @@ fun SafeNetMap(
             }
         }
 
+        Text(
+            when (loadState) {
+                "ok" -> "● Map · OpenFreeMap · MapLibre"
+                "none" -> "Map unavailable — position shown"
+                else -> "Loading map…"
+            },
+            modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(NavyDeep.copy(alpha = 0.82f))
+                .border(1.dp, GlassLine, RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Mint
+        )
+
         Column(
             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MapControlButton("+", "Zoom in") { zoom = TileLogic.clampZoom(zoom + 1) }
-            MapControlButton("−", "Zoom out") { zoom = TileLogic.clampZoom(zoom - 1) }
-            MapControlButton("◎", "Centre on me") { retryKey++ }
+            MapControlButton("+", "Zoom in") {
+                mapRef?.animateCamera(CameraUpdateFactory.zoomIn())
+            }
+            MapControlButton("−", "Zoom out") {
+                mapRef?.animateCamera(CameraUpdateFactory.zoomOut())
+            }
+            MapControlButton("◎", "Centre on me") {
+                mapRef?.animateCamera(CameraUpdateFactory.newLatLngZoom(
+                    LatLng(fix.lat, fix.lng), TileLogic.DEFAULT_MAP_ZOOM.toDouble()))
+            }
         }
-        Text("Zoom $zoom", modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+        Text("Zoom $zoomLabel", modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
             .clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.85f))
             .padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = Color(0xFF333333))
     }
+}
+
+/**
+ * Download this area into MapLibre's offline database (free style, no
+ * billing) so the vector map keeps working without internet. The old
+ * raster tile-pack export/import to Drive stays as a backup.
+ */
+fun downloadMapLibreOfflineRegion(
+    context: Context, fix: LocationFix, onStatus: (String) -> Unit
+) {
+    runCatching {
+        MapLibre.getInstance(context)
+        val bounds = LatLngBounds.Builder()
+            .include(LatLng(fix.lat - 0.03, fix.lng - 0.03))
+            .include(LatLng(fix.lat + 0.03, fix.lng + 0.03))
+            .build()
+        val definition = OfflineTilePyramidRegionDefinition(
+            SAFENET_MAP_STYLE_URL, bounds, 12.0, 16.0,
+            context.resources.displayMetrics.density
+        )
+        OfflineManager.getInstance(context).createOfflineRegion(
+            definition, "safenet-home-area".toByteArray(),
+            object : OfflineManager.CreateOfflineRegionCallback {
+                override fun onCreate(region: OfflineRegion) {
+                    region.setObserver(object : OfflineRegion.OfflineRegionObserver {
+                        override fun onStatusChanged(status: OfflineRegionStatus) {
+                            val pct = if (status.requiredResourceCount > 0)
+                                (100 * status.completedResourceCount /
+                                    status.requiredResourceCount).toInt() else 0
+                            if (status.isComplete) {
+                                onStatus("Offline map saved ✓ (MapLibre, this area)")
+                                region.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                            } else onStatus("Downloading offline map… $pct%")
+                        }
+                        override fun onError(error: OfflineRegionError) {
+                            onStatus("Offline map download paused: ${error.message}")
+                        }
+                        override fun mapboxTileCountLimitExceeded(limit: Long) {
+                            onStatus("Offline map area too large — zoom area reduced next time.")
+                        }
+                    })
+                    region.setDownloadState(OfflineRegion.STATE_ACTIVE)
+                }
+                override fun onError(error: String) {
+                    onStatus("Offline map could not start: $error")
+                }
+            })
+    }.onFailure { onStatus("Offline map could not start: ${it.message}") }
 }
 
 @Composable
@@ -185,12 +349,6 @@ private fun MapControlButton(label: String, description: String, onClick: () -> 
     ) { Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MapDarkTeal) }
 }
 
-/**
- * Native fallback map, drawn with Compose Canvas when tiles cannot load.
- * Same Web-Mercator projection as the tile map ([MapFallbackLogic]), so
- * the grid, trail, zone circles, safe points and centre marker stay in
- * the right places relative to each other at the current zoom.
- */
 @Composable
 fun SafeNetMapCanvas(
     fix: LocationFix,
@@ -320,7 +478,7 @@ fun SafeNetMapCanvas(
             label("N ↑", Offset(size.width - 34f, size.height - 30f), MapDarkTeal, true)
         }
         Text(
-            "© OpenStreetMap contributors © CARTO",
+            "© OpenStreetMap contributors · OpenFreeMap",
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .background(Color.White.copy(alpha = 0.85f))

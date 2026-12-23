@@ -160,6 +160,7 @@ import com.vaishnav.safenet.ui.Muted
 import com.vaishnav.safenet.ui.NavyDeep
 import com.vaishnav.safenet.ui.SafeNetGradient
 import com.vaishnav.safenet.ui.SafeNetMap
+import com.vaishnav.safenet.ui.downloadMapLibreOfflineRegion
 import com.vaishnav.safenet.ui.SafeNetTheme
 import com.vaishnav.safenet.ui.Teal
 import kotlinx.coroutines.delay
@@ -1146,6 +1147,8 @@ private fun HomeScreen(
         val f = fix ?: return
         tileBusy = true
         tileMessage = "Downloading map area around you…"
+        // Primary: MapLibre offline region (free OpenFreeMap style).
+        downloadMapLibreOfflineRegion(context, f) { msg -> tileMessage = msg }
         scope.launch {
             val r = tileCache.downloadCurrentArea(f.lat, f.lng) { done, total ->
                 tileMessage = "Downloading offline map… $done/$total tiles"

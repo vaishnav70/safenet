@@ -377,3 +377,12 @@ Schema and docs live in `~/workspace/safenet-backend/`.
 
 ## 1.7.0
 Discreet/silent mode default ON, reassurance call, tutorial, offline map pack export/import (Drive), Google Maps alternative. No billing.
+
+## 1.8.0
+Real map via MapLibre Android SDK 13.8.0 (OpenGL variant, open source) +
+OpenFreeMap Liberty style — free, no API key, no billing. Google Maps
+offline data is proprietary and cannot be reused. Location marker, trail,
+zones, safe points, zoom/centre controls, MapLibre offline region download
+for the current area; raster tile-pack Drive export/import kept as backup.
+Style-failure fallback panel + Open in Google Maps. Discreet mode, tutorial
+and reassurance call unchanged.
