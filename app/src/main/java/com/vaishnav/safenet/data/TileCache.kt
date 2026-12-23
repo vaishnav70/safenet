@@ -10,6 +10,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.InputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 data class TileCacheStatus(val tileCount: Int, val bytes: Long) {
     val megabytes: Double get() = bytes / (1024.0 * 1024.0)
@@ -34,7 +38,8 @@ data class TileDownloadResult(
  * [com.vaishnav.safenet.ui.SafeNetMap]; Android may clear the cache dir
  * under storage pressure, so the UI always shows the real status.
  */
-class TileCache(context: Context) {
+class TileCache(private val appContext: Context) {
+    private val context get() = appContext
     private val root = File(context.cacheDir, "osm_tiles")
 
     fun fileFor(tile: TileCoord): File = File(root, tile.relativePath)
@@ -57,7 +62,7 @@ class TileCache(context: Context) {
             cachedFile(tile)?.let { BitmapFactory.decodeFile(it.absolutePath) }?.let { return@withContext it }
             val conn = (URL(tile.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8_000; readTimeout = 10_000
-                setRequestProperty("User-Agent", "SafeNet-Android/1.6 (women-safety app; in-app map)")
+                setRequestProperty("User-Agent", "SafeNet-Android/1.7 (women-safety app; in-app map)")
             }
             if (conn.responseCode != 200) { conn.disconnect(); return@withContext null }
             val bytes = conn.inputStream.use { it.readBytes() }; conn.disconnect()
@@ -68,6 +73,47 @@ class TileCache(context: Context) {
             }
             bmp
         } catch (e: Exception) { null }
+    }
+
+    /** Export downloaded tiles as zip pack to share/save in Drive. */
+    fun exportPack(): File? {
+        val st = status(); if (st.tileCount == 0) return null
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val out = File(dir, "safenet-offline-map.zip")
+        ZipOutputStream(out.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write("{\"app\":\"SafeNet\",\"tiles\":${st.tileCount},\"bytes\":${st.bytes}}".toByteArray())
+            zip.closeEntry()
+            root.walkTopDown().filter { it.isFile && it.name.endsWith(".png") }.forEach { f ->
+                val rel = f.relativeTo(root).path.replace('\\', '/')
+                zip.putNextEntry(ZipEntry("tiles/$rel"))
+                f.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
+            }
+        }
+        return out
+    }
+
+    /** Import tile pack zip (from Drive/file picker). Validates paths+PNG. */
+    fun importPack(input: InputStream): TileCacheStatus {
+        var total = 0L
+        ZipInputStream(input).use { zip ->
+            var e = zip.nextEntry
+            while (e != null) {
+                if (!e.isDirectory &&
+                    com.vaishnav.safenet.domain.DiscreetLogic.isSafeTilePackEntry(e.name) &&
+                    total < com.vaishnav.safenet.domain.TileLogic.MAX_CACHE_BYTES) {
+                    val bytes = zip.readBytes(); total += bytes.size
+                    val isPng = bytes.size > 4 && bytes[0] == 0x89.toByte() &&
+                        bytes[1] == 'P'.code.toByte()
+                    if (isPng) {
+                        val target = File(root, e.name.removePrefix("tiles/"))
+                        target.parentFile?.mkdirs(); target.writeBytes(bytes)
+                    }
+                }
+                zip.closeEntry(); e = zip.nextEntry
+            }
+        }
+        return status()
     }
 
     fun clear(): TileCacheStatus {
@@ -97,7 +143,7 @@ class TileCache(context: Context) {
                         connectTimeout = 10_000
                         readTimeout = 15_000
                         // OSM tile policy: identify the app, no spoofed browser UA.
-                        setRequestProperty("User-Agent", "SafeNet-Android/1.6 (women-safety app; offline area cache)")
+                        setRequestProperty("User-Agent", "SafeNet-Android/1.7 (women-safety app; offline area cache)")
                     }
                     if (conn.responseCode != 200) {
                         failed++

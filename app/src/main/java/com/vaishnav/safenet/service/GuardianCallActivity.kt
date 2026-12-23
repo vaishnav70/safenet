@@ -289,6 +289,12 @@ class GuardianCallActivity : Activity() {
             }
         }
         root.addView(callGuardianButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
+        val reassuranceButton = Button(this).apply {
+            text = "Iris reassurance call (if guardian does not pick up)"
+            textSize = 16f; minHeight = dp(60)
+            setOnClickListener { showReassuranceCall() }
+        }
+        root.addView(reassuranceButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -320,6 +326,27 @@ class GuardianCallActivity : Activity() {
                 safeButton.text = "I am safe — stand down"
                 helpButton.text = "Need help — contact again"
             }
+        }
+    }
+
+    /** Simulated incoming reassurance call: guardian name, answer/end.
+     * Voice only if reassurance opt-in + discreet off; else silent text. */
+    private fun showReassuranceCall() {
+        val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
+        val name = guardian?.name?.ifBlank { "Guardian" } ?: "Guardian"
+        titleView.text = "Incoming call"
+        promptView.text = "$name\n\n" +
+            com.vaishnav.safenet.domain.DiscreetLogic.REASSURANCE_TEXT +
+            "\n\nIris is with you. Location is sending to your circle."
+        heardView.text = if (store.reassuranceVoiceEnabled && !store.discreetMode)
+            "Reassurance voice on." else "Silent reassurance (no loud voice)."
+        safeButton.text = "Answer · I am safe"
+        helpButton.text = "End · Need help"
+        if (com.vaishnav.safenet.domain.DiscreetLogic.shouldSpeakAloud(
+                store.discreetMode, store.reassuranceVoiceEnabled) && ttsReady) {
+            runCatching { tts?.speak(
+                com.vaishnav.safenet.domain.DiscreetLogic.REASSURANCE_TEXT,
+                TextToSpeech.QUEUE_FLUSH, null, "reassurance") }
         }
     }
 
@@ -430,6 +457,17 @@ class GuardianCallActivity : Activity() {
     private fun speakPromptThenListen() {
         if (answered || destroyed) return
         promptSpoken = true
+        if (!com.vaishnav.safenet.domain.DiscreetLogic.shouldSpeakAloud(
+                store.discreetMode, store.reassuranceVoiceEnabled)) {
+            // Silent: text prompt already on screen, vibrate, listen now.
+            heardView.text = "Silent mode: Iris is listening. Say madad/help, or tap."
+            runCatching {
+                getSystemService(android.os.Vibrator::class.java)?.vibrate(
+                    android.os.VibrationEffect.createWaveform(
+                        longArrayOf(0, 120, 80, 120), -1))
+            }
+            startListening(); return
+        }
         val prompt = when (mode) {
             Mode.FALL ->
                 "Possible fall detected. Say I am safe, or tap I am safe. " +

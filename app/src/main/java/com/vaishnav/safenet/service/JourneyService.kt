@@ -1223,6 +1223,18 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     /** Speak a short status/prompt. Pauses listening while speaking. */
     private fun speak(text: String) {
+        // SAFETY: discreet mode default ON - never loud-command in danger.
+        if (!com.vaishnav.safenet.domain.DiscreetLogic.shouldSpeakAloud(
+                store.discreetMode, store.reassuranceVoiceEnabled)) {
+            speaking = false
+            runCatching {
+                getSystemService(Vibrator::class.java)?.vibrate(
+                    android.os.VibrationEffect.createWaveform(
+                        longArrayOf(0, 120, 80, 120), -1))
+            }
+            scheduleRecognizerRestart(600)
+            return
+        }
         if (!ttsReady) {
             speaking = false
             scheduleRecognizerRestart(600)

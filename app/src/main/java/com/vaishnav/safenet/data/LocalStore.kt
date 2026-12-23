@@ -69,6 +69,17 @@ class LocalStore(context: Context) {
         get() = safeBoolean("direct_call_consent")
         set(v) { prefs.edit().putBoolean("direct_call_consent", v).commit() }
     /** Incident for which Iris already placed/opened the guardian call. */
+    /** Discreet/silent mode, ON by default: no loud Iris TTS in danger. */
+    var discreetMode: Boolean
+        get() = safeBoolean("discreet_mode", true)
+        set(v) { prefs.edit().putBoolean("discreet_mode", v).commit() }
+    /** Reassurance voice opt-in (off default, warning in UI). */
+    var reassuranceVoiceEnabled: Boolean
+        get() = safeBoolean("reassurance_voice")
+        set(v) { prefs.edit().putBoolean("reassurance_voice", v).commit() }
+    var tutorialSeen: Boolean
+        get() = safeBoolean("tutorial_seen")
+        set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }
     var lastDirectCallIncidentId: String
         get() = safeString("last_direct_call_incident") ?: ""
         set(v) { prefs.edit().putString("last_direct_call_incident", v).commit() }
@@ -278,8 +289,8 @@ class LocalStore(context: Context) {
         } catch (e: Exception) { null }
     }
 
-    private fun safeBoolean(key: String): Boolean =
-        try { prefs.getBoolean(key, false) } catch (e: Exception) { false }
+    private fun safeBoolean(key: String, default: Boolean = false): Boolean =
+        try { prefs.getBoolean(key, default) } catch (e: Exception) { default }
     private fun safeString(key: String): String? =
         try { prefs.getString(key, null) } catch (e: Exception) { null }
     private fun safeLong(key: String): Long =

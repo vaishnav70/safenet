@@ -373,3 +373,7 @@ Supabase project `safenet` (ref `pcgwhkczwkpalcogicrw`): 11 tables with Row Leve
 realtime, profile auto-create trigger, overdue-journey cron, Google provider enabled,
 app redirect `com.vaishnav.safenet://login-callback` allow-listed.
 Schema and docs live in `~/workspace/safenet-backend/`.
+
+
+## 1.7.0
+Discreet/silent mode default ON, reassurance call, tutorial, offline map pack export/import (Drive), Google Maps alternative. No billing.

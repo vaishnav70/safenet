@@ -137,6 +137,7 @@ import com.vaishnav.safenet.data.LocationFix
 import com.vaishnav.safenet.data.SafetyZone
 import com.vaishnav.safenet.data.Session
 import com.vaishnav.safenet.domain.AckTimelineLogic
+import com.vaishnav.safenet.domain.DiscreetLogic
 import com.vaishnav.safenet.domain.EvidenceExportLogic
 import com.vaishnav.safenet.domain.IncidentLevel
 import com.vaishnav.safenet.domain.SafetyScoreInput
@@ -844,6 +845,27 @@ private fun MainShell(
             }
         )
     }
+    var showTutorial by remember { mutableStateOf(!app.localStore.tutorialSeen) }
+    var tutorialPage by remember { mutableIntStateOf(0) }
+    if (showTutorial) {
+        val pages = DiscreetLogic.tutorialPages
+        AlertDialog(
+            onDismissRequest = { app.localStore.tutorialSeen = true; showTutorial = false },
+            title = { Text("SafeNet tutorial · ${tutorialPage + 1}/${pages.size}") },
+            text = { Text(pages[tutorialPage].first + "\n\n" + pages[tutorialPage].second) },
+            confirmButton = {
+                Button(onClick = {
+                    if (tutorialPage < pages.lastIndex) tutorialPage++
+                    else { app.localStore.tutorialSeen = true; showTutorial = false }
+                }) { Text(if (tutorialPage < pages.lastIndex) "Next" else "Done") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    app.localStore.tutorialSeen = true; showTutorial = false
+                }) { Text("Skip") }
+            }
+        )
+    }
     val hc = isHighContrast()
     val headerStatus = when {
         app.localStore.incidents().any { it.status != "stood_down" && it.status != "closed" } ->
@@ -1208,14 +1230,18 @@ private fun HomeScreen(
                         }
                         OutlinedButton(
                             onClick = {
+                                // Google Maps as free alternative (no billing/API key).
                                 val uri = Uri.parse(
-                                    "geo:${fix!!.lat},${fix!!.lng}" +
-                                        "?q=${fix!!.lat},${fix!!.lng}(My location)"
-                                )
-                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                    DiscreetLogic.googleMapsUrl(fix!!.lat, fix!!.lng))
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                }.onFailure {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW,
+                                        Uri.parse("geo:${fix!!.lat},${fix!!.lng}")))
+                                }
                             },
                             modifier = Modifier.weight(1f).height(50.dp)
-                        ) { Text("Open in Maps") }
+                        ) { Text("Open in Google Maps", maxLines = 1) }
                     }
                 }
             }
@@ -3444,6 +3470,108 @@ private fun MoreScreen(
                 Text("Guardians see location only during active journey/incident. Every backend access is audit-logged. Location is never sold or used for ads.",
                     style = MaterialTheme.typography.bodyMedium)
             }
+        }
+
+        // ---- Discreet mode + tutorial + offline map pack (1.7.0) ----
+        var discreet by remember { mutableStateOf(app.localStore.discreetMode) }
+        var reassuranceVoice by remember {
+            mutableStateOf(app.localStore.reassuranceVoiceEnabled) }
+        var tutorialPageMore by remember { mutableIntStateOf(0) }
+        SectionCard("Discreet / silent mode") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Discreet mode (recommended ON)", fontWeight = FontWeight.SemiBold)
+                    Text("Iris will not speak loudly during Guardian Call/incident. " +
+                        "Text + vibration only, so a nearby attacker does not hear commands.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(discreet, {
+                    discreet = it; app.localStore.discreetMode = it
+                    notice = "Saved ✓ Discreet mode " + if (it) "ON (silent)." else "OFF."
+                })
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Reassurance voice", fontWeight = FontWeight.SemiBold)
+                    Text("⚠ Warning: Iris speaks aloud: \"${DiscreetLogic.REASSURANCE_TEXT}\" " +
+                        "Only turn on if hearing a voice is safe. Works only when " +
+                        "discreet mode is OFF.", style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(reassuranceVoice, {
+                    reassuranceVoice = it; app.localStore.reassuranceVoiceEnabled = it
+                    notice = "Saved ✓ Reassurance voice " + if (it) "ON." else "OFF."
+                })
+            }
+        }
+        SectionCard("Tutorial") {
+            val pages = DiscreetLogic.tutorialPages
+            Text(pages[tutorialPageMore].first, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(pages[tutorialPageMore].second, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    tutorialPageMore = (tutorialPageMore - 1).coerceAtLeast(0)
+                }, modifier = Modifier.weight(1f)) { Text("Back") }
+                Button(onClick = {
+                    tutorialPageMore = (tutorialPageMore + 1).coerceAtMost(pages.lastIndex)
+                }, modifier = Modifier.weight(1f)) {
+                    Text("Next ${tutorialPageMore + 1}/${pages.size}") }
+            }
+            Text("Practice in Test Center below — practice sends no alert.",
+                style = MaterialTheme.typography.bodySmall, color = mutedColor())
+        }
+        SectionCard("Offline map pack · Drive / Google Maps") {
+            Text("No map billing: SafeNet map is free (OSM/CARTO). Save the " +
+                "downloaded area as a zip pack to Drive, import it on another " +
+                "phone, or open location in Google Maps.",
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            val importLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) scope.launch {
+                    notice = runCatching {
+                        val st = context.contentResolver.openInputStream(uri)?.use {
+                            TileCache(context).importPack(it) }
+                        "Imported ✓ Offline map now ${st?.tileCount ?: 0} tiles."
+                    }.getOrElse { "Import failed: ${it.message}" }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    scope.launch {
+                        val file = TileCache(context).exportPack()
+                        if (file == null) {
+                            notice = "Download offline map on Home first, then export."
+                        } else runCatching {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                context, "com.vaishnav.safenet.fileprovider", file)
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(
+                                send, "Save SafeNet offline map pack (Drive)"))
+                        }.onFailure { notice = "Export failed: ${it.message}" }
+                    }
+                }, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Text("Export pack to Drive", maxLines = 1) }
+                OutlinedButton(onClick = {
+                    importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                }, modifier = Modifier.weight(1f).height(48.dp)) {
+                    Text("Import pack", maxLines = 1) }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = {
+                val fix = lastKnownFix(context) ?: app.localStore.lastFix()
+                if (fix == null) notice = "Location not available yet."
+                else runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse(DiscreetLogic.googleMapsDirectionsUrl(fix.lat, fix.lng))))
+                }.onFailure { notice = "Google Maps could not be opened." }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Open my location in Google Maps") }
         }
 
         TestCenterSection(app, themeMode)
