@@ -1,6 +1,8 @@
 package com.vaishnav.safenet.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import com.vaishnav.safenet.domain.TileCoord
 import com.vaishnav.safenet.domain.TileLogic
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +30,7 @@ data class TileDownloadResult(
  * current location, zooms 14–16, at most [TileLogic.MAX_TILES_PER_DOWNLOAD]
  * tiles and [TileLogic.MAX_CACHE_BYTES] total, with a proper User-Agent.
  * That keeps us inside the OSM tile usage policy — this is not bulk
- * downloading. Cached tiles are served to the map WebView by
+ * downloading. Cached tiles are drawn by the native map in
  * [com.vaishnav.safenet.ui.SafeNetMap]; Android may clear the cache dir
  * under storage pressure, so the UI always shows the real status.
  */
@@ -47,6 +49,25 @@ class TileCache(context: Context) {
             if (f.isFile && f.name.endsWith(".png")) { count++; bytes += f.length() }
         }
         return TileCacheStatus(count, bytes)
+    }
+
+    /** Native map tile: cached file first, else download+cache. Never throws. */
+    suspend fun loadTileBitmap(tile: TileCoord): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            cachedFile(tile)?.let { BitmapFactory.decodeFile(it.absolutePath) }?.let { return@withContext it }
+            val conn = (URL(tile.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000; readTimeout = 10_000
+                setRequestProperty("User-Agent", "SafeNet-Android/1.6 (women-safety app; in-app map)")
+            }
+            if (conn.responseCode != 200) { conn.disconnect(); return@withContext null }
+            val bytes = conn.inputStream.use { it.readBytes() }; conn.disconnect()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+            runCatching {
+                val target = fileFor(tile); target.parentFile?.mkdirs()
+                if (status().bytes < TileLogic.MAX_CACHE_BYTES) target.writeBytes(bytes)
+            }
+            bmp
+        } catch (e: Exception) { null }
     }
 
     fun clear(): TileCacheStatus {
@@ -76,7 +97,7 @@ class TileCache(context: Context) {
                         connectTimeout = 10_000
                         readTimeout = 15_000
                         // OSM tile policy: identify the app, no spoofed browser UA.
-                        setRequestProperty("User-Agent", "SafeNet-Android/1.5 (women-safety app; offline area cache)")
+                        setRequestProperty("User-Agent", "SafeNet-Android/1.6 (women-safety app; offline area cache)")
                     }
                     if (conn.responseCode != 200) {
                         failed++

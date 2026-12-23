@@ -839,6 +839,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         listenMode = ListenMode.GUARDIAN_CALL
         store.lastAutoTrigger =
             "Guardian Call: Iris asked if you are safe. Say 'I am safe' or 'madad'."
+        createChannels()
+        getSystemService(NotificationManager::class.java)
+            ?.notify(ALERT_NOTIF_ID, buildGuardianCallNotification())
         launchGuardianCallActivity(CALL_MODE_GUARDIAN_CALL)
         refreshNotification()
         speak("Iris here. Are you safe? Say I am safe, or say madad for help.")
@@ -858,6 +861,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     private fun answerGuardianCallSafe() {
         guardianCallJob?.cancel()
+        getSystemService(NotificationManager::class.java)?.cancel(ALERT_NOTIF_ID)
         listenMode = ListenMode.WAKE
         store.lastAutoTrigger = "Guardian Call: you said you are safe. No incident created."
         speak("Glad you are safe. Guardian Mode is still on.")
@@ -1426,7 +1430,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 "Tap or say 'I am safe' — otherwise Iris alerts your guardians."
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -1437,13 +1441,26 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             .setContentIntent(guardianCallPendingIntent(CALL_MODE_FALL, 20))
             .addAction(0, "I am safe", serviceActionIntent(ACTION_FALL_SAFE, 21))
             .addAction(0, "Need help now", serviceActionIntent(ACTION_FALL_HELP, 22))
-        if (canUseFullScreenIntent(this)) {
-            builder.setFullScreenIntent(
-                guardianCallPendingIntent(CALL_MODE_FALL, 23), true
-            )
-        }
+        // Always attach: Android downgrades to heads-up if not allowed.
+        builder.setFullScreenIntent(guardianCallPendingIntent(CALL_MODE_FALL, 23), true)
         return builder.build()
     }
+
+    /** Guardian Call check: full-screen over lock screen where allowed. */
+    private fun buildGuardianCallNotification(): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Iris is checking on you")
+            .setContentText("Are you safe? Say 'I am safe' or 'madad'.")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true).setAutoCancel(false)
+            .setContentIntent(guardianCallPendingIntent(CALL_MODE_GUARDIAN_CALL, 40))
+            .setFullScreenIntent(guardianCallPendingIntent(CALL_MODE_GUARDIAN_CALL, 41), true)
+            .addAction(0, "I am safe", serviceActionIntent(ACTION_GUARDIAN_SAFE, 42))
+            .addAction(0, "Need help", serviceActionIntent(ACTION_FALL_HELP, 43))
+            .build()
 
     /** Takeover alert: Iris is handling; stand-down + 112 always reachable. */
     private fun buildTakeoverNotification(): Notification {
@@ -1469,7 +1486,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(guardianCallPendingIntent(CALL_MODE_TAKEOVER, 31))
@@ -1478,11 +1495,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 serviceActionIntent(ACTION_STAND_DOWN, 32)
             )
             .addAction(0, "Call 112", dial112)
-        if (canUseFullScreenIntent(this)) {
-            builder.setFullScreenIntent(
-                guardianCallPendingIntent(CALL_MODE_TAKEOVER, 33), true
-            )
-        }
+        builder.setFullScreenIntent(guardianCallPendingIntent(CALL_MODE_TAKEOVER, 33), true)
         return builder.build()
     }
 

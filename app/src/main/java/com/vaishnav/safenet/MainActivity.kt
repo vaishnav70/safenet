@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -403,14 +404,14 @@ private fun SafeNetBackground(content: @Composable () -> Unit) {
         Icon(
             Icons.Filled.Shield,
             contentDescription = null,
-            tint = (if (light) Teal else Mint).copy(alpha = 0.07f),
+            tint = (if (light) Teal else Mint).copy(alpha = 0.035f),
             modifier = Modifier.size(360.dp)
                 .align(Alignment.TopEnd)
                 .offset(x = 110.dp, y = (-70).dp)
         )
         Text(
             "SAFENET",
-            color = inkColor().copy(alpha = 0.025f),
+            color = inkColor().copy(alpha = 0.012f),
             fontSize = 44.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 6.sp,
@@ -433,6 +434,7 @@ private fun PrototypeHeader(
     Row(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1412,8 +1414,36 @@ private fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.LocationOn, null, tint = accentColor())
                     Spacer(Modifier.size(8.dp))
-                    Text("%.5f, %.5f  (±%.0f m)\nUpdated %s".format(
-                        fix!!.lat, fix!!.lng, fix!!.accuracyMeters, fmtTime(fix!!.atMs)))
+                    Column(Modifier.weight(1f)) {
+                        Text("%.5f, %.5f  (±%.0f m)".format(
+                            fix!!.lat, fix!!.lng, fix!!.accuracyMeters))
+                        val ageMin = ((nowMs - fix!!.atMs) / 60_000L).coerceAtLeast(0L)
+                        Text(
+                            if (ageMin >= 5) "⚠ Stale location · updated ${fmtTime(fix!!.atMs)} ($ageMin min ago) — refreshing…"
+                            else "Updated ${fmtTime(fix!!.atMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ageMin >= 5) Danger else mutedColor()
+                        )
+                    }
+                    TextButton(onClick = {
+                        status = "Refreshing location…"
+                        if (hasLocationPermission(context)) {
+                            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                                .forEach { provider ->
+                                    runCatching {
+                                        if (lm.isProviderEnabled(provider)) {
+                                            lm.requestLocationUpdates(provider, 0L, 0f,
+                                                LocationListener { loc ->
+                                                    val nf = LocationFix(loc.latitude, loc.longitude, loc.accuracy, loc.time)
+                                                    fix = nf; app.localStore.saveLastFix(nf)
+                                                    status = "Location refreshed ✓"
+                                                }, android.os.Looper.getMainLooper())
+                                        }
+                                    }
+                                }
+                        } else requestPermissions()
+                    }) { Text("Refresh") }
                 }
                 Spacer(Modifier.height(8.dp))
                 SafeNetMap(
