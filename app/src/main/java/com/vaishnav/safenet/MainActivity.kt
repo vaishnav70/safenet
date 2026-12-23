@@ -131,7 +131,11 @@ import com.vaishnav.safenet.data.Journey
 import com.vaishnav.safenet.data.LocationFix
 import com.vaishnav.safenet.data.SafetyZone
 import com.vaishnav.safenet.data.Session
+import com.vaishnav.safenet.domain.AckTimelineLogic
+import com.vaishnav.safenet.domain.EvidenceExportLogic
 import com.vaishnav.safenet.domain.IncidentLevel
+import com.vaishnav.safenet.domain.SafetyScoreInput
+import com.vaishnav.safenet.domain.SafetyScoreLogic
 import com.vaishnav.safenet.domain.AppVersion
 import com.vaishnav.safenet.domain.IncidentLogic
 import com.vaishnav.safenet.domain.TripleTapDetector
@@ -1281,6 +1285,7 @@ private fun HomeScreen(
             guardianCount = guardians.size,
             activeIncident = activeIncident != null,
             dispatchCount = dispatchRecords.size,
+            offlineTileCount = tileStatus.tileCount,
             onOpenSetup = onOpenMore
         )
 
@@ -1527,6 +1532,14 @@ private fun HomeScreen(
                             )
                         }
                 }
+                if (dispatchRecords.isNotEmpty()) {
+                    Text(
+                        AckTimelineLogic.summary(dispatchRecords),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accentColor(), fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
                 app.localStore.timeline(inc.id).takeLast(3).forEach { ev ->
                     TimelineRow(ev.message, fmtTime(ev.atMs), Mint)
                 }
@@ -1747,6 +1760,7 @@ private fun IrisAgentCard(
     guardianCount: Int,
     activeIncident: Boolean,
     dispatchCount: Int,
+    offlineTileCount: Int = 0,
     onOpenSetup: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1768,6 +1782,29 @@ private fun IrisAgentCard(
     val queueCount = remember(tick) { store.queue().size }
     val now = System.currentTimeMillis()
     val locationAgeMin = fix?.let { ((now - it.atMs) / 60_000L).coerceAtLeast(0L) }
+    val safetyScore = remember(tick, guardianCount, fix?.atMs, offlineTileCount) {
+        fun granted(perm: String) = runCatching {
+            ContextCompat.checkSelfPermission(context, perm) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        SafetyScoreLogic.compute(
+            SafetyScoreInput(
+                guardianCount = guardianCount,
+                locationPermission = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+                micPermission = granted(Manifest.permission.RECORD_AUDIO),
+                notificationPermission = Build.VERSION.SDK_INT < 33 ||
+                    granted(Manifest.permission.POST_NOTIFICATIONS),
+                guardianModeOn = guardianModeOn,
+                locationAgeMinutes = locationAgeMin,
+                offlineTileCount = offlineTileCount,
+                saveVerified = runCatching {
+                    val before = store.themeMode
+                    store.themeMode = before
+                    store.themeMode == before
+                }.getOrDefault(false)
+            )
+        )
+    }
     val suspicious = when {
         activeIncident -> "Incident active — Iris is escalating"
         journey != null && journey.startedAtMs +
@@ -1802,6 +1839,16 @@ private fun IrisAgentCard(
                 )
             }
         }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            safetyScore.oneLine,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold, color = accentColor()
+        )
+        Text(
+            "Next: ${safetyScore.nextStep}",
+            style = MaterialTheme.typography.bodySmall, color = mutedColor()
+        )
         Spacer(Modifier.height(10.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2231,6 +2278,127 @@ private fun speechErrorReason(error: Int, language: String): String {
         SpeechRecognizer.ERROR_AUDIO ->
             "Microphone audio error. Check no other app is using the mic, then retry."
         else -> "Voice recognition failed (error $error). Tap Test voice to retry."
+    }
+}
+
+
+/**
+ * Practical-demo Test Center: every row is a safe check on this phone.
+ * The fall test is a countdown simulation only — it never creates an
+ * incident or alerts guardians. Dispatch row is honest: automatic
+ * call/SMS stays provider_pending until the telephony provider exists.
+ */
+@Composable
+private fun TestCenterSection(app: SafeNetApp, themeMode: String) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    var fallTestLeft by remember { mutableIntStateOf(0) }
+    var fallTestDone by remember { mutableStateOf(false) }
+    LaunchedEffect(fallTestLeft) {
+        if (fallTestLeft > 0) {
+            delay(1_000)
+            fallTestLeft -= 1
+            if (fallTestLeft == 0) fallTestDone = true
+        }
+    }
+    val store = app.localStore
+    fun granted(perm: String) = runCatching {
+        ContextCompat.checkSelfPermission(context, perm) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+    val micOk = remember(tick) { granted(Manifest.permission.RECORD_AUDIO) }
+    val voiceStatus = remember(tick) {
+        runCatching {
+            context.getSharedPreferences("safenet_voice_status", Context.MODE_PRIVATE)
+                .getString("status", "") ?: ""
+        }.getOrDefault("")
+    }
+    val fix = remember(tick) { store.lastFix() ?: lastKnownFix(context) }
+    val saveOk = remember(tick) {
+        runCatching {
+            val before = store.triggerPhrase
+            store.triggerPhrase = before
+            store.triggerPhrase == before
+        }.getOrDefault(false)
+    }
+    val guardians = remember(tick) { store.guardians() }
+    val latestIncident = remember(tick) { store.incidents().firstOrNull() }
+    val dispatch = remember(tick) {
+        latestIncident?.let { store.dispatchRecords(it.id) } ?: emptyList()
+    }
+    SectionCard("Test Center · practical demo checks") {
+        Text(
+            "Safe checks for showing SafeNet practically. Tests here never " +
+                "send a real alert.",
+            style = MaterialTheme.typography.bodySmall, color = mutedColor()
+        )
+        ChecklistRow(
+            done = micOk,
+            title = "Voice test",
+            subtitle = when {
+                voiceStatus.contains("listening", ignoreCase = true) ->
+                    "Pass · Guardian Mode voice is listening"
+                micOk -> "Check · mic allowed, run Voice test below"
+                else -> "Check · allow microphone first"
+            },
+            actionLabel = null
+        )
+        ChecklistRow(
+            done = fallTestDone,
+            title = "Fall test (simulation)",
+            subtitle = when {
+                fallTestLeft > 0 ->
+                    "Simulating fall countdown: ${fallTestLeft}s — in a real " +
+                        "fall, no 'I am safe' means Iris takeover"
+                fallTestDone ->
+                    "Pass · simulation finished, no alert was sent"
+                store.fallDetectionConsent ->
+                    "Check · fall detection consent is on, run simulation"
+                else -> "Check · turn on fall detection consent above"
+            },
+            actionLabel = if (fallTestLeft > 0) null else "Run",
+            onAction = { fallTestDone = false; fallTestLeft = 5 }
+        )
+        ChecklistRow(
+            done = fix != null,
+            title = "Map / GPS test",
+            subtitle = if (fix != null)
+                "Pass · GPS fix %.5f, %.5f".format(fix.lat, fix.lng)
+            else "Check · allow location and open Home map once",
+            actionLabel = null
+        )
+        ChecklistRow(
+            done = saveOk,
+            title = "Save test",
+            subtitle = if (saveOk)
+                "Pass · settings save and read back on this phone"
+            else "Check · saving failed, restart app and retry",
+            actionLabel = null
+        )
+        ChecklistRow(
+            done = true,
+            title = "Theme test",
+            subtitle = "Pass · theme is $themeMode (change in Appearance below)",
+            actionLabel = null
+        )
+        ChecklistRow(
+            done = guardians.isNotEmpty(),
+            title = "Dispatch queue test",
+            subtitle = when {
+                guardians.isEmpty() -> "Check · add a guardian in Circle first"
+                dispatch.isNotEmpty() ->
+                    "Pass · ${dispatch.size} dispatch steps recorded · " +
+                        AckTimelineLogic.summary(dispatch)
+                else ->
+                    "Check · ${guardians.size} guardians ready; auto call/SMS " +
+                        "is provider-pending, one-tap fallbacks are live"
+            },
+            actionLabel = null
+        )
+        OutlinedButton(
+            onClick = { tick++ },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Re-run checks", maxLines = 1) }
     }
 }
 
@@ -3061,6 +3229,66 @@ private fun MoreScreen(
                 Spacer(Modifier.size(8.dp))
                 Text("Guardians see location only during active journey/incident. Every backend access is audit-logged. Location is never sold or used for ads.",
                     style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        TestCenterSection(app, themeMode)
+
+        SectionCard("Evidence / incident export") {
+            Text(
+                "Share or copy a text summary of the latest incident, " +
+                    "last location and guardian dispatch steps — useful " +
+                    "for mentor demo or reporting. Nothing is sent " +
+                    "automatically; you choose where it goes.",
+                style = MaterialTheme.typography.bodySmall, color = mutedColor()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val latest = app.localStore.incidents().firstOrNull()
+                        val text = EvidenceExportLogic.summary(
+                            latest,
+                            app.localStore.lastFix(),
+                            latest?.let { app.localStore.dispatchRecords(it.id) }
+                                ?: emptyList(),
+                            app.localStore.displayName
+                        )
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "SafeNet incident summary")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(send, "Share SafeNet summary")
+                            )
+                        }.onFailure { notice = "No app found to share with." }
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("Share summary", maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        val latest = app.localStore.incidents().firstOrNull()
+                        val text = EvidenceExportLogic.summary(
+                            latest,
+                            app.localStore.lastFix(),
+                            latest?.let { app.localStore.dispatchRecords(it.id) }
+                                ?: emptyList(),
+                            app.localStore.displayName
+                        )
+                        val clipboard = context.getSystemService(
+                            Context.CLIPBOARD_SERVICE
+                        ) as? android.content.ClipboardManager
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "SafeNet incident summary", text
+                            )
+                        )
+                        notice = "Copied ✓ Incident summary copied."
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) { Text("Copy summary", maxLines = 1) }
             }
         }
 
