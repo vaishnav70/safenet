@@ -77,6 +77,33 @@ class LocalStore(context: Context) {
     var reassuranceVoiceEnabled: Boolean
         get() = safeBoolean("reassurance_voice")
         set(v) { prefs.edit().putBoolean("reassurance_voice", v).commit() }
+    /** Owner-voice profile (features+contour, on-device only). */
+    var voiceProfileFeatures: String
+        get() = safeString("voice_profile_features") ?: ""
+        set(v) { prefs.edit().putString("voice_profile_features", v).commit() }
+    var voiceProfileContour: String
+        get() = safeString("voice_profile_contour") ?: ""
+        set(v) { prefs.edit().putString("voice_profile_contour", v).commit() }
+    var voiceOwnerOnlyEnabled: Boolean
+        get() = safeBoolean("voice_owner_only", true)
+        set(v) { prefs.edit().putBoolean("voice_owner_only", v).commit() }
+    var lastSpeakerCheck: String
+        get() = safeString("last_speaker_check") ?: ""
+        set(v) = prefs.edit().putString("last_speaker_check", v).apply()
+    /** WhatsApp auto-send consent (off default) + pending alert stamp. */
+    var whatsappAutoSendConsent: Boolean
+        get() = safeBoolean("whatsapp_auto_send_consent")
+        set(v) { prefs.edit().putBoolean("whatsapp_auto_send_consent", v).commit() }
+    var whatsappAutoSendPendingAtMs: Long
+        get() = safeLong("whatsapp_auto_send_pending_at")
+        set(v) = prefs.edit().putLong("whatsapp_auto_send_pending_at", v).apply()
+    var whatsappAutoSendIncidentId: String
+        get() = safeString("whatsapp_auto_send_incident") ?: ""
+        set(v) = prefs.edit().putString("whatsapp_auto_send_incident", v).apply()
+    /** Incident for which auto-reassurance already showed. */
+    var reassuranceShownIncidentId: String
+        get() = safeString("reassurance_shown_incident") ?: ""
+        set(v) = prefs.edit().putString("reassurance_shown_incident", v).apply()
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
         set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }

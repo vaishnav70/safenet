@@ -386,3 +386,13 @@ zones, safe points, zoom/centre controls, MapLibre offline region download
 for the current area; raster tile-pack Drive export/import kept as backup.
 Style-failure fallback panel + Open in Google Maps. Discreet mode, tutorial
 and reassurance call unchanged.
+
+
+## 1.9.0
+Owner-voice enrollment (record phrase 3x, on-device profile only, speaker
+check not bank-grade biometrics, other voices ignored, tap/PIN fallback);
+automated Iris reassurance call screen 25s after guardian call placed with
+no acknowledgement/stand-down (discreet silent default); WhatsApp auto-send
+with explicit consent + accessibility Send tap (UI mismatch = manual
+prefilled fallback); interactive game-like tutorial with practice steps,
+progress dots, skip/replay, no real alerts in practice.

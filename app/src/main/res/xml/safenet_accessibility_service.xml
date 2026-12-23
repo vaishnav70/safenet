@@ -2,9 +2,9 @@
 <!--
   SafeNet optional accessibility shortcut.
 
-  Deliberately minimal: SafeNet never reads screen content
-  (canRetrieveWindowContent=false), requests no window-content events,
-  and performs no gestures in other apps. It only shows its own floating
+  Deliberately minimal: Window content is retrieved ONLY to find WhatsApp's Send button for a
+  consented SafeNet alert (see service code); no other screen is read,
+  stored or sent anywhere. It also shows its own floating
   emergency handle/panel (TYPE_ACCESSIBILITY_OVERLAY) and, where the
   device offers one, responds to the accessibility button.
 
@@ -14,14 +14,14 @@
   before the user enables the service (that enable is the consent).
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRequestAccessibilityButton"
     android:canPerformGestures="false"
     android:canRequestEnhancedWebAccessibility="false"
     android:canRequestFilterKeyEvents="false"
     android:canRequestTouchExplorationMode="false"
-    android:canRetrieveWindowContent="false"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"
     android:notificationTimeout="100"
     android:settingsActivity="com.vaishnav.safenet.MainActivity"

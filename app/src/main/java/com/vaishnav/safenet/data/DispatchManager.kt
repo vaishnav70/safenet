@@ -88,6 +88,8 @@ object DispatchManager {
         "call_placed" -> "Iris placed the call to this guardian"
         "dial_opened" -> "Dialer opened pre-filled - tap call"
         "whatsapp_ready" -> "WhatsApp alert ready - one tap to send/call in WhatsApp"
+        "whatsapp_sent" -> "WhatsApp alert sent (auto-send consent on)"
+        "whatsapp_auto_pending" -> "WhatsApp opening - Iris will tap Send (consent on)"
         else -> DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
     }
 
@@ -369,7 +371,34 @@ object DispatchManager {
             // the alert + location pre-filled; one tap sends / calls.
             val waRecord = records.firstOrNull { it.channel == "whatsapp" }
             if (waRecord != null && waRecord.state == "queued") {
-                store.updateDispatchState(waRecord.id, "whatsapp_ready")
+                // WhatsApp auto-send (1.9.0): consent + accessibility on ->
+                // open guardian 1 chat prefilled; accessibility taps Send
+                // once. Else honest prefilled manual fallback.
+                val autoWa = cycle == 1 && index == 0 &&
+                    com.vaishnav.safenet.domain.WhatsAppAutoLogic.canAutoSend(
+                        store.whatsappAutoSendConsent,
+                        com.vaishnav.safenet.service.SafeNetAccessibilityService
+                            .isEnabled(app),
+                        System.currentTimeMillis(), System.currentTimeMillis())
+                if (autoWa) {
+                    store.whatsappAutoSendPendingAtMs = System.currentTimeMillis()
+                    store.whatsappAutoSendIncidentId = incident.id
+                    store.updateDispatchState(waRecord.id, "whatsapp_auto_pending")
+                    store.addTimeline(incident.id,
+                        "Guardian $n (${guardian.name}): WhatsApp opening, " +
+                            "Iris will tap Send (your auto-send consent).")
+                    try {
+                        app.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse(TakeControlLogic.whatsAppUrl(
+                                guardian.phone, message)))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                        store.whatsappAutoSendPendingAtMs = 0L
+                        store.updateDispatchState(waRecord.id, "whatsapp_ready")
+                    }
+                } else {
+                    store.updateDispatchState(waRecord.id, "whatsapp_ready")
+                }
                 store.enqueue(
                     "whatsapp_intent",
                     JSONObject()

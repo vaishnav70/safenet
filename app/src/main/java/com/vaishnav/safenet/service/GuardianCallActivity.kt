@@ -110,6 +110,8 @@ class GuardianCallActivity : Activity() {
             } catch (e: Exception) { /* tap buttons still work */ }
         }
         if (mode == Mode.TAKEOVER) maybePlaceGuardianCall()
+        if (intent?.getBooleanExtra(JourneyService.EXTRA_AUTO_REASSURANCE, false) == true)
+            handler.post { showReassuranceCall() }
         initTts()
         handler.post(tickRunnable)
     }
@@ -126,7 +128,8 @@ class GuardianCallActivity : Activity() {
             }
             promptSpoken = false
             applyModeUi()
-            speakPromptThenListen()
+            if (intent.getBooleanExtra(JourneyService.EXTRA_AUTO_REASSURANCE, false))
+                showReassuranceCall() else speakPromptThenListen()
         }
     }
 

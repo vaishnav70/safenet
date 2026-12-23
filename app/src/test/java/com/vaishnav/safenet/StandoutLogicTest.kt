@@ -346,8 +346,8 @@ class StandoutLogicTest {
     }
 
     @Test fun update_currentVersionIs130Code6() {
-        assertEquals(13, AppVersion.VERSION_CODE)
-        assertEquals("1.8.0", AppVersion.VERSION_NAME)
+        assertEquals(14, AppVersion.VERSION_CODE)
+        assertEquals("1.9.0", AppVersion.VERSION_NAME)
     }
 
     @Test fun update_parsesVersionJsonAndCompares() {

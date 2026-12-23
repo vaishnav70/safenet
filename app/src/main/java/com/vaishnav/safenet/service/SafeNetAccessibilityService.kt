@@ -16,6 +16,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import com.vaishnav.safenet.domain.WhatsAppAutoLogic
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -36,11 +38,10 @@ import com.vaishnav.safenet.SafeNetApp
  *   Guardian Call (Iris asks "are you safe?"), I am safe / stand down,
  *   and Close.
  *
- * What it deliberately does NOT do:
- * - It never reads screen content: canRetrieveWindowContent=false in
- *   res/xml/safenet_accessibility_service.xml, no window-content events
- *   are requested, and onAccessibilityEvent ignores everything.
- * - It performs no gestures/clicks in other apps and controls nothing.
+ * WhatsApp auto-send (1.9.0): only with in-app consent + a fresh pending
+ * SafeNet alert + WhatsApp foreground, it finds WhatsApp's Send button
+ * and clicks it once; UI mismatch = stop (manual prefilled fallback).
+ * No other screen content is read, stored or transmitted.
  * - It cannot reliably detect taps anywhere on the screen: Android does
  *   not give third-party apps global tap events, so "three-tap" works on
  *   SafeNet's own floating handle (and the accessibility button), not on
@@ -75,7 +76,52 @@ class SafeNetAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Intentionally ignored: SafeNet does not read screen content.
+        // WhatsApp auto-send (1.9.0): ONLY when the user consented in-app
+        // AND a fresh SafeNet alert is pending AND the foreground app is
+        // WhatsApp. We look for WhatsApp's own Send button and tap it
+        // once. Any UI mismatch = stop, leave prefilled manual send.
+        // No other screen is read, stored or transmitted.
+        val pkg = event?.packageName?.toString()
+        if (!WhatsAppAutoLogic.isWhatsAppPackage(pkg)) return
+        val store = (application as? SafeNetApp)?.localStore ?: return
+        if (!WhatsAppAutoLogic.canAutoSend(
+                store.whatsappAutoSendConsent, true,
+                store.whatsappAutoSendPendingAtMs, System.currentTimeMillis()))
+            return
+        val root = try { rootInActiveWindow } catch (e: Exception) { null } ?: return
+        if (!WhatsAppAutoLogic.isWhatsAppPackage(root.packageName?.toString())) return
+        val send = findSendButton(root, 0) ?: return
+        val clicked = try {
+            send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (e: Exception) { false }
+        if (clicked) {
+            val iid = store.whatsappAutoSendIncidentId
+            store.whatsappAutoSendPendingAtMs = 0L
+            store.whatsappAutoSendIncidentId = ""
+            if (iid.isNotBlank()) {
+                store.dispatchRecords(iid)
+                    .firstOrNull { it.channel == "whatsapp" }
+                    ?.let { store.updateDispatchState(it.id, "whatsapp_sent") }
+                store.addTimeline(iid,
+                    "WhatsApp alert sent automatically (your consent + " +
+                        "accessibility Send tap).")
+            }
+            store.lastAutoTrigger = "WhatsApp alert sent to guardian."
+        }
+    }
+
+    private fun findSendButton(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 12) return null
+        val label = node.contentDescription?.toString() ?: node.text?.toString()
+        val id = node.viewIdResourceName ?: ""
+        if (node.isClickable && node.isEnabled &&
+            (WhatsAppAutoLogic.isSendLabel(label) || id.endsWith(":id/send") ||
+                id.endsWith("/send"))) return node
+        for (i in 0 until node.childCount) {
+            val child = try { node.getChild(i) } catch (e: Exception) { null } ?: continue
+            findSendButton(child, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     override fun onInterrupt() {
@@ -191,7 +237,7 @@ class SafeNetAccessibilityService : AccessibilityService() {
         })
         panel.addView(TextView(this).apply {
             text = "Three quick taps on the SafeNet handle = immediate help. " +
-                "SafeNet never reads your screen."
+                "WhatsApp auto-send only with your in-app consent."
             textSize = 12f
             setTextColor(Color.parseColor("#4A5D5B"))
             gravity = Gravity.CENTER
@@ -341,8 +387,9 @@ class SafeNetAccessibilityService : AccessibilityService() {
                 "Accessibility settings, a small SafeNet handle floats over " +
                 "other apps: tap it for Call 112 / Guardian Call / stand " +
                 "down, or tap it three times quickly for immediate help. " +
-                "SafeNet never reads your screen content and cannot control " +
-                "other apps. Android does not let SafeNet detect taps " +
+                "Only if you also turn ON WhatsApp auto-send in SafeNet " +
+                "does it tap WhatsApp's Send button once for your alert; " +
+                "it reads no other screen. Android does not let SafeNet detect taps " +
                 "anywhere on the screen, so three-tap works on the SafeNet " +
                 "handle only. Turn it off anytime in Accessibility settings."
 

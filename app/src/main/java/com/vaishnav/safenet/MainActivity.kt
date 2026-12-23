@@ -159,7 +159,10 @@ import com.vaishnav.safenet.ui.Mint
 import com.vaishnav.safenet.ui.Muted
 import com.vaishnav.safenet.ui.NavyDeep
 import com.vaishnav.safenet.ui.SafeNetGradient
+import com.vaishnav.safenet.ui.InteractiveTutorialDialog
 import com.vaishnav.safenet.ui.SafeNetMap
+import com.vaishnav.safenet.ui.VoiceEnrollmentSection
+import com.vaishnav.safenet.ui.WhatsAppAutoSection
 import com.vaishnav.safenet.ui.downloadMapLibreOfflineRegion
 import com.vaishnav.safenet.ui.SafeNetTheme
 import com.vaishnav.safenet.ui.Teal
@@ -847,25 +850,10 @@ private fun MainShell(
         )
     }
     var showTutorial by remember { mutableStateOf(!app.localStore.tutorialSeen) }
-    var tutorialPage by remember { mutableIntStateOf(0) }
     if (showTutorial) {
-        val pages = DiscreetLogic.tutorialPages
-        AlertDialog(
-            onDismissRequest = { app.localStore.tutorialSeen = true; showTutorial = false },
-            title = { Text("SafeNet tutorial · ${tutorialPage + 1}/${pages.size}") },
-            text = { Text(pages[tutorialPage].first + "\n\n" + pages[tutorialPage].second) },
-            confirmButton = {
-                Button(onClick = {
-                    if (tutorialPage < pages.lastIndex) tutorialPage++
-                    else { app.localStore.tutorialSeen = true; showTutorial = false }
-                }) { Text(if (tutorialPage < pages.lastIndex) "Next" else "Done") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    app.localStore.tutorialSeen = true; showTutorial = false
-                }) { Text("Skip") }
-            }
-        )
+        InteractiveTutorialDialog(app) {
+            app.localStore.tutorialSeen = true; showTutorial = false
+        }
     }
     val hc = isHighContrast()
     val headerStatus = when {
@@ -3479,7 +3467,6 @@ private fun MoreScreen(
         var discreet by remember { mutableStateOf(app.localStore.discreetMode) }
         var reassuranceVoice by remember {
             mutableStateOf(app.localStore.reassuranceVoiceEnabled) }
-        var tutorialPageMore by remember { mutableIntStateOf(0) }
         SectionCard("Discreet / silent mode") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -3507,24 +3494,19 @@ private fun MoreScreen(
                 })
             }
         }
-        SectionCard("Tutorial") {
-            val pages = DiscreetLogic.tutorialPages
-            Text(pages[tutorialPageMore].first, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Text(pages[tutorialPageMore].second, style = MaterialTheme.typography.bodyMedium)
+        var replayTutorial by remember { mutableStateOf(false) }
+        if (replayTutorial) InteractiveTutorialDialog(app) { replayTutorial = false }
+        SectionCard("Interactive tutorial") {
+            Text("Guided practice like a game: Home, map, silent Guardian " +
+                "Call, triple tap, your voice, circle, journey, discreet " +
+                "mode, reassurance and offline map. Practice sends no alert.")
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    tutorialPageMore = (tutorialPageMore - 1).coerceAtLeast(0)
-                }, modifier = Modifier.weight(1f)) { Text("Back") }
-                Button(onClick = {
-                    tutorialPageMore = (tutorialPageMore + 1).coerceAtMost(pages.lastIndex)
-                }, modifier = Modifier.weight(1f)) {
-                    Text("Next ${tutorialPageMore + 1}/${pages.size}") }
-            }
-            Text("Practice in Test Center below — practice sends no alert.",
-                style = MaterialTheme.typography.bodySmall, color = mutedColor())
+            Button(onClick = { replayTutorial = true },
+                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("▶ Start interactive tutorial") }
         }
+        VoiceEnrollmentSection(app) { notice = it }
+        WhatsAppAutoSection(app) { notice = it }
         SectionCard("Offline map pack · Drive / Google Maps") {
             Text("No map billing: SafeNet map is free (OSM/CARTO). Save the " +
                 "downloaded area as a zip pack to Drive, import it on another " +

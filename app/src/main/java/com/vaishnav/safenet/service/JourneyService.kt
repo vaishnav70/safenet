@@ -131,6 +131,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
+    private val heardRmsDb = mutableListOf<Float>()
     private var lastNotificationUpdateMs = 0L
 
     private var foregroundStarted = false
@@ -699,6 +700,36 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     }
                 }
 
+                // Automated Iris reassurance (1.9.0): guardian call placed
+                // + 25s no ack/stand-down -> Iris self-starts reassurance
+                // call screen. No user command. Discreet silent preserved.
+                val callAt = records.firstOrNull {
+                    it.state == "call_placed" || it.state == "dial_opened"
+                }?.updatedAtMs ?: 0L
+                if (com.vaishnav.safenet.domain.ReassuranceLogic.isDue(
+                        callAt, System.currentTimeMillis(), acknowledged,
+                        stoodDown = false,
+                        alreadyShown = store.reassuranceShownIncidentId == incidentId)) {
+                    store.reassuranceShownIncidentId = incidentId
+                    store.addTimeline(incidentId,
+                        "Guardian did not acknowledge in 25s. Iris auto-" +
+                            "started reassurance call (silent/discreet).")
+                    mainHandler.post {
+                        try {
+                            startActivity(
+                                Intent(this@JourneyService,
+                                    GuardianCallActivity::class.java)
+                                    .putExtra(EXTRA_CALL_MODE, CALL_MODE_TAKEOVER)
+                                    .putExtra(EXTRA_AUTO_REASSURANCE, true)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                        } catch (e: Exception) {
+                            getSystemService(NotificationManager::class.java)
+                                ?.notify(ALERT_NOTIF_ID, buildTakeoverNotification())
+                        }
+                    }
+                }
+
                 // Escalate unacknowledged incidents (L2 silence -> L3 -> L4).
                 val minutes = (System.currentTimeMillis() - incident.startedAtMs) / 60_000L
                 val escalated = IncidentLogic.escalateIfUnacknowledged(
@@ -949,6 +980,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
+            heardRmsDb.clear()
             wakeListening = true
             VoiceStatusStore.setStatus(
                 this, listeningStatusText(), listening = true, mode = listenMode.name
@@ -974,7 +1006,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onRmsChanged(rmsdB: Float) { heardRmsDb.add(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
 
@@ -1128,6 +1160,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         action: (VoiceAnswer) -> Boolean
     ): Boolean {
         val answers = heard.map { VoiceFuzzy.classify(it) }
+        if (answers.any { it != VoiceAnswer.UNKNOWN } && !isPartial &&
+            !speakerGateAllows()) return false
         // Help wins over everything, and may fire on partial results.
         if (answers.any { it == VoiceAnswer.HELP }) {
             wakeListening = false
@@ -1163,10 +1197,35 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         }
     }
 
+    /** Owner-voice gate: true if phrase may act. Other voice = ignored. */
+    private fun speakerGateAllows(): Boolean {
+        if (!store.voiceOwnerOnlyEnabled ||
+            store.voiceProfileContour.isBlank()) return true
+        val (decision, sim) = com.vaishnav.safenet.domain.VoiceOwnerLogic.decide(
+            com.vaishnav.safenet.domain.VoiceOwnerLogic.decode(
+                store.voiceProfileContour),
+            heardRmsDb.map { it.toDouble() })
+        val pct = (sim * 100).toInt()
+        store.lastSpeakerCheck = when (decision) {
+            com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OWNER ->
+                "Owner voice matched ($pct%)"
+            com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OTHER_VOICE ->
+                "Other voice ignored (match $pct% - not owner)"
+            com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.UNCERTAIN ->
+                "Voice check uncertain - use tap/PIN or repeat phrase"
+            else -> ""
+        }
+        VoiceStatusStore.setStatus(this, store.lastSpeakerCheck,
+            listening = true, mode = listenMode.name)
+        return decision ==
+            com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OWNER
+    }
+
     /** Returns true when the wake phrase fired (listening state changed). */
     private fun checkWakeResults(heard: List<String>): Boolean {
         val phrase = store.triggerPhrase
         if (heard.none { VoiceFuzzy.wakeMatches(it, phrase) }) return false
+        if (!speakerGateAllows()) return false
         val now = System.currentTimeMillis()
         if (now - lastWakeTriggerAtMs < 60_000) return true
         lastWakeTriggerAtMs = now
@@ -1562,6 +1621,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         const val EXTRA_REASON = "reason"
         const val EXTRA_GUARDIAN_NAME = "guardian_name"
         const val EXTRA_CALL_MODE = "call_mode"
+        const val EXTRA_AUTO_REASSURANCE = "auto_reassurance"
 
         const val CALL_MODE_FALL = "fall"
         const val CALL_MODE_GUARDIAN_CALL = "guardian_call"
