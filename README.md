@@ -1,7 +1,7 @@
-# SafeNet — Native Android App (Real App, 1.5.0)
+# SafeNet — Native Android App (Real App, 1.5.1)
 
 Real native Android app for SafeNet. **Not a prototype, not a web wrapper, no demo mode.**
-Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.5.0 (versionCode 9).
+Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.5.1 (versionCode 10). Map main-frame intercept fix (raw WebView error page), CARTO→OSM tile fallback, voice test auto Hindi/English retry with partial-result help detection, live Home location refresh, header/watermark/appearance UX fixes.
 
 > Your voice. Your safety. Help on the way.
 

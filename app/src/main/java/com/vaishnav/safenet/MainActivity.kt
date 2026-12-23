@@ -6,7 +6,10 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +34,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -406,13 +410,13 @@ private fun SafeNetBackground(content: @Composable () -> Unit) {
         )
         Text(
             "SAFENET",
-            color = inkColor().copy(alpha = 0.05f),
-            fontSize = 64.sp,
+            color = inkColor().copy(alpha = 0.025f),
+            fontSize = 44.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 6.sp,
             maxLines = 1,
             modifier = Modifier.align(Alignment.BottomCenter)
-                .offset(y = 14.dp)
+                .offset(y = 30.dp)
         )
         content()
     }
@@ -452,7 +456,7 @@ private fun PrototypeHeader(
                 statusText,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (hc) Color.Black else Muted,
-                maxLines = 1
+                maxLines = 2
             )
         }
         Box(
@@ -843,7 +847,7 @@ private fun MainShell(
         app.localStore.incidents().any { it.status != "stood_down" && it.status != "closed" } ->
             "Incident active · Iris is handling it"
         app.localStore.activeJourney() != null -> "Safe Journey monitored"
-        else -> "Protected · your circle is one voice away"
+        else -> "Protected · circle one voice away"
     }
     val navColors = NavigationBarItemDefaults.colors(
         selectedIconColor = accentColor(),
@@ -988,6 +992,39 @@ private fun HomeScreen(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val tileCache = remember { TileCache(context) }
     var tileStatus by remember { mutableStateOf(tileCache.status()) }
+
+    // Actively refresh location while Home is open — previously Home only
+    // polled the stored fix, so the timestamp could stay days old
+    // (Vaishnav's 1.5.0 screenshot showed "Updated 21 Dec" on 23 Dec).
+    DisposableEffect(Unit) {
+        var listener: LocationListener? = null
+        if (hasLocationPermission(context)) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            listener = LocationListener { loc ->
+                val newFix = LocationFix(loc.latitude, loc.longitude, loc.accuracy, loc.time)
+                if (newFix.atMs >= (fix?.atMs ?: 0L)) {
+                    fix = newFix
+                    app.localStore.saveLastFix(newFix)
+                }
+            }
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .forEach { provider ->
+                    runCatching {
+                        if (lm.isProviderEnabled(provider)) {
+                            lm.requestLocationUpdates(provider, 5_000L, 5f, listener)
+                        }
+                    }
+                }
+        }
+        onDispose {
+            listener?.let { l ->
+                runCatching {
+                    (context.getSystemService(Context.LOCATION_SERVICE) as LocationManager)
+                        .removeUpdates(l)
+                }
+            }
+        }
+    }
 
     // Pick up fall-countdown / wake-phrase incidents created by the service.
     LaunchedEffect(Unit) {
@@ -2625,7 +2662,7 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
             .apply()
     }
 
-    fun startTest() {
+    fun startTest(lang: String = language, attemptsLeft: Int = 4) {
         if (!micOk) {
             errorReason = "Microphone permission is missing — enable it first."
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -2656,8 +2693,26 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) {
-                    listening = false
-                    errorReason = speechErrorReason(error, language)
+                    // Auto-retry in the other language: "madad" is missed by
+                    // en-IN-only and "help" by hi-IN-only sessions. Up to 4
+                    // alternating sessions before giving up (1.5.0 stopped
+                    // after one "Nothing matched").
+                    val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    if (retryable && attemptsLeft > 1) {
+                        val next = if (lang.startsWith("hi")) "en-IN" else "hi-IN"
+                        errorReason = "Nothing matched in " +
+                            (if (lang.startsWith("hi")) "Hindi" else "English") +
+                            " — trying " +
+                            (if (next.startsWith("hi")) "Hindi" else "English") +
+                            "… say madad / help / bachao again."
+                        Handler(Looper.getMainLooper()).postDelayed(
+                            { startTest(next, attemptsLeft - 1) }, 700
+                        )
+                    } else {
+                        listening = false
+                        errorReason = speechErrorReason(error, lang)
+                    }
                 }
                 override fun onResults(results: android.os.Bundle?) {
                     listening = false
@@ -2666,7 +2721,7 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
                         .orEmpty()
                     if (heard.isEmpty()) {
                         errorReason = speechErrorReason(
-                            SpeechRecognizer.ERROR_NO_MATCH, language
+                            SpeechRecognizer.ERROR_NO_MATCH, lang
                         )
                     } else {
                         evaluate(heard)
@@ -2676,7 +2731,13 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
                     val heard = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         .orEmpty()
-                    if (heard.isNotEmpty()) lastHeard = heard.first()
+                    if (heard.isNotEmpty()) {
+                        lastHeard = heard.first()
+                        // Fire early on a partial help word.
+                        if (heard.any { fuzzyHelpWord(it) != null } ||
+                            heard.any { WakePhrase.matches(it, app.localStore.triggerPhrase) }
+                        ) evaluate(heard)
+                    }
                 }
                 override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
             })
@@ -2685,11 +2746,22 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+                putExtra(
+                    "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
+                    arrayOf("hi-IN", "en-IN")
+                )
                 putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    2500L
+                )
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 10)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Say madad, help or bachao")
             }
@@ -3453,16 +3525,18 @@ private fun MoreScreen(
                         if (themeMode == mode) {
                             Button(
                                 onClick = { onThemeModeChange(mode) },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
                                 modifier = Modifier.weight(1f).height(48.dp)
-                            ) { Text(label, maxLines = 1) }
+                            ) { Text(label, maxLines = 1, fontSize = 14.sp) }
                         } else {
                             OutlinedButton(
                                 onClick = {
                                     onThemeModeChange(mode)
                                     notice = "Appearance saved: $label theme."
                                 },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
                                 modifier = Modifier.weight(1f).height(48.dp)
-                            ) { Text(label, maxLines = 1) }
+                            ) { Text(label, maxLines = 1, fontSize = 14.sp) }
                         }
                     }
             }

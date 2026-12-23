@@ -252,7 +252,7 @@ fun SafeNetMap(
                         // OSM tile policy: identify the app. The default
                         // WebView UA does not, and tile servers may refuse it.
                         settings.userAgentString =
-                            "SafeNet-Android/1.5 (women-safety app; in-app map, OSM data via CARTO)"
+                            "SafeNet-Android/1.5.1 (women-safety app; in-app map, OSM data via CARTO)"
                         addJavascriptInterface(
                             MapBridge(
                                 onTileResult = { loaded ->
@@ -280,9 +280,16 @@ fun SafeNetMap(
                                 view: WebView?,
                                 request: WebResourceRequest?
                             ): WebResourceResponse? {
+                                // NEVER intercept the main frame: the page is
+                                // loaded with base URL https://basemaps.cartocdn.com/
+                                // and blocking it produced the raw WebView
+                                // "Web page not available / ERR_HTTP_RESPONSE_CODE_FAILURE"
+                                // page on Vaishnav's phone (1.5.0 test, 2026-12-23).
+                                if (request?.isForMainFrame == true) return null
                                 val url = request?.url ?: return null
                                 val host = url.host ?: ""
                                 if (!host.endsWith(".basemaps.cartocdn.com") &&
+                                    host != "basemaps.cartocdn.com" &&
                                     host != "tile.openstreetmap.org") {
                                     // Block everything that is not a map tile.
                                     return WebResourceResponse(
@@ -321,6 +328,14 @@ fun SafeNetMap(
                                 // Tile subresource errors are counted via the
                                 // JS bridge; only a main-frame failure (or a
                                 // dead render process) forces the fallback.
+                                if (request?.isForMainFrame == true) webViewFailed = true
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
                                 if (request?.isForMainFrame == true) webViewFailed = true
                             }
 

@@ -621,9 +621,18 @@ function render(){
       el.className='tile'; el.alt=''; el.draggable=false;
       el.onload=function(){ tilesLoaded++; statusEl.style.display='none';
         bridge('onTileResult',true); };
-      el.onerror=function(){ tilesFailed++; this.style.display='none';
+      el.onerror=function(){
+        // CARTO failed for this tile: retry once from OSM tile server
+        // (also intercepted, so offline cache still wins when present).
+        if(!this.dataset.fallback){
+          this.dataset.fallback='1';
+          this.src='https://tile.openstreetmap.org/'+this.dataset.key+'.png';
+          return;
+        }
+        tilesFailed++; this.style.display='none';
         if(tilesLoaded===0) statusEl.textContent='Map tiles unavailable';
         bridge('onTileResult',false); };
+      el.dataset.key=key;
       el.src='https://'+'abcd'[(wrapped+ty)%4]+'.basemaps.cartocdn.com/light_all/'+key+'.png';
       tileEls[key]=el; map.appendChild(el);
     }

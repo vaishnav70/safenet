@@ -121,12 +121,13 @@ object VoiceFuzzy {
 
     private val helpPhrases = listOf(
         // Devanagari
-        "मदद", "बचाओ", "बचाव", "खतरा", "ठीक नहीं", "सुरक्षित नहीं",
+        "मदद", "बचाओ", "बचाव", "बचा", "खतरा", "ठीक नहीं", "सुरक्षित नहीं",
         "हेल्प", "इमरजेंसी", "मुझे बचाओ", "कोई है",
         // Roman variants / recognizer manglings
         "maddad", "madat", "bachav", "bachaao", "bachaoo", "khatraa",
         "theek nahi", "thik nahi", "theek nhi", "not safe", "unsafe",
-        "help me", "please help", "emergency", "danger", "sos"
+        "help me", "please help", "emergency", "danger", "sos", "save me",
+        "madad karo", "bachao mujhe", "koi bachao", "help karo"
     )
 
     private val standDownPhrases = listOf(
