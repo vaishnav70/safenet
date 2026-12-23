@@ -128,6 +128,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     /** True while TTS is speaking; recognizer must not hear Iris itself. */
     private var speaking = false
     private var consecutiveRecognizerErrors = 0
+    private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
     private var lastNotificationUpdateMs = 0L
@@ -932,12 +933,15 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognizerLanguage)
                 putExtra(
                     "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", // no public constant
                     arrayOf("en-IN", "hi-IN")
                 )
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L
+                )
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
@@ -957,6 +961,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     }
 
     private fun scheduleRecognizerRestart(delayMs: Long) {
+        recognizerLanguage = if (recognizerLanguage == "hi-IN") "en-IN" else "hi-IN"
         mainHandler.postDelayed({
             if (shouldListenNow()) startRecognizer()
         }, delayMs)

@@ -237,8 +237,8 @@ fun SafeNetMap(
                     WebView(ctx).apply {
                         webViewRef = this
                         settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = false
-                        settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+                        settings.domStorageEnabled = true
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.loadsImagesAutomatically = true
                         settings.blockNetworkImage = false
                         settings.useWideViewPort = true
@@ -248,11 +248,11 @@ fun SafeNetMap(
                         settings.displayZoomControls = false
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         // OSM tile policy: identify the app. The default
                         // WebView UA does not, and tile servers may refuse it.
                         settings.userAgentString =
-                            "SafeNet-Android/1.0 (women-safety app; in-app OSM map)"
+                            "SafeNet-Android/1.5 (women-safety app; in-app map, OSM data via CARTO)"
                         addJavascriptInterface(
                             MapBridge(
                                 onTileResult = { loaded ->
@@ -281,8 +281,10 @@ fun SafeNetMap(
                                 request: WebResourceRequest?
                             ): WebResourceResponse? {
                                 val url = request?.url ?: return null
-                                if (url.host != "tile.openstreetmap.org") {
-                                    // Block everything that is not an OSM tile.
+                                val host = url.host ?: ""
+                                if (!host.endsWith(".basemaps.cartocdn.com") &&
+                                    host != "tile.openstreetmap.org") {
+                                    // Block everything that is not a map tile.
                                     return WebResourceResponse(
                                         "text/plain", "UTF-8", 403, "Blocked",
                                         emptyMap(), "".byteInputStream()
@@ -338,7 +340,7 @@ fun SafeNetMap(
                     if (webView.tag != loadKey) {
                         webView.tag = loadKey
                         webView.loadDataWithBaseURL(
-                            "https://tile.openstreetmap.org/", html,
+                            "https://basemaps.cartocdn.com/", html,
                             "text/html", "UTF-8", null
                         )
                     }
@@ -356,7 +358,7 @@ fun SafeNetMap(
             if (tilesLoaded > 0) {
                 // Dark glass live chip, matching the prototype cards.
                 Text(
-                    "● Live map · OpenStreetMap",
+                    "● Live map · OSM · CARTO",
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
@@ -555,7 +557,7 @@ fun SafeNetMapCanvas(
             label("N ↑", Offset(size.width - 34f, size.height - 30f), MapDarkTeal, true)
         }
         Text(
-            "© OpenStreetMap contributors",
+            "© OpenStreetMap contributors © CARTO",
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .background(Color.White.copy(alpha = 0.85f))

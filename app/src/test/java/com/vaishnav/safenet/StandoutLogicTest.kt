@@ -11,6 +11,8 @@ import com.vaishnav.safenet.domain.MapPoint
 import com.vaishnav.safenet.domain.MapZone
 import com.vaishnav.safenet.domain.AppVersion
 import com.vaishnav.safenet.domain.ThemeModeLogic
+import com.vaishnav.safenet.domain.CallMode
+import com.vaishnav.safenet.domain.TakeControlLogic
 import com.vaishnav.safenet.domain.TileLogic
 import com.vaishnav.safenet.domain.UpdateLogic
 import com.vaishnav.safenet.domain.WakePhrase
@@ -29,7 +31,7 @@ class StandoutLogicTest {
         assertEquals(15, tile.zoom)
         assertEquals(23411, tile.x)
         assertEquals(13663, tile.y)
-        assertEquals("https://tile.openstreetmap.org/15/${tile.x}/${tile.y}.png", tile.url)
+        assertTrue(tile.url.endsWith(".basemaps.cartocdn.com/light_all/15/${tile.x}/${tile.y}.png"))
     }
 
     @Test fun tileMath_clampsPolesAndDateLine() {
@@ -228,7 +230,7 @@ class StandoutLogicTest {
             trail = listOf(MapPoint(28.61, 77.20), MapPoint(28.6139, 77.2090)),
             zones = listOf(MapZone(28.62, 77.21, 200, "Home <script>"))
         )
-        assertTrue(html.contains("tile.openstreetmap.org"))
+        assertTrue(html.contains("basemaps.cartocdn.com/light_all"))
         assertTrue(html.contains("OpenStreetMap contributors"))
         assertTrue(html.contains("28.6139"))
         assertTrue(html.contains("polyline"))
@@ -269,10 +271,9 @@ class StandoutLogicTest {
         // Inline only: the OSM tile host is the single external origin.
         assertFalse(html.contains("<script src"))
         assertFalse(html.contains("<link"))
-        assertEquals(
-            setOf("tile.openstreetmap.org"),
-            Regex("""https://([a-z0-9.-]+)""").findAll(html).map { it.groupValues[1] }.toSet()
-        )
+        // Tile host is built in JS from subdomains a-d (CARTO basemaps).
+        assertTrue(html.contains("'abcd'"))
+        assertFalse(html.contains("googleapis"))
     }
 
     @Test fun tileMath_projectionRoundTripAndVisibleTiles() {
@@ -345,8 +346,8 @@ class StandoutLogicTest {
     }
 
     @Test fun update_currentVersionIs130Code6() {
-        assertEquals(8, AppVersion.VERSION_CODE)
-        assertEquals("1.4.0", AppVersion.VERSION_NAME)
+        assertEquals(9, AppVersion.VERSION_CODE)
+        assertEquals("1.5.0", AppVersion.VERSION_NAME)
     }
 
     @Test fun update_parsesVersionJsonAndCompares() {
@@ -367,5 +368,22 @@ class StandoutLogicTest {
         assertEquals("https://example.com/safenet.apk", same.downloadUrl)
         assertNull(UpdateLogic.parseVersionJson("not json"))
         assertNull(UpdateLogic.parseVersionJson("{}"))
+    }
+
+    @Test fun takeControl_callModeNeedsPermissionAndConsent() {
+        assertEquals(CallMode.DIRECT_CALL, TakeControlLogic.callMode(true, true))
+        assertEquals(CallMode.DIAL_FALLBACK, TakeControlLogic.callMode(true, false))
+        assertEquals(CallMode.DIAL_FALLBACK, TakeControlLogic.callMode(false, true))
+        assertEquals(CallMode.DIAL_FALLBACK, TakeControlLogic.callMode(false, false))
+    }
+
+    @Test fun takeControl_whatsAppUrlNormalizesIndianNumber() {
+        val url = TakeControlLogic.whatsAppUrl("98765 43210", "I need help")
+        assertTrue(url.startsWith("https://wa.me/919876543210?text="))
+        assertTrue(url.contains("I%20need%20help"))
+        assertTrue(
+            TakeControlLogic.whatsAppUrl("+91 98765-43210", "x")
+                .startsWith("https://wa.me/919876543210")
+        )
     }
 }

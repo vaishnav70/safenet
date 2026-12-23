@@ -23,6 +23,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.vaishnav.safenet.SafeNetApp
+import com.vaishnav.safenet.data.DispatchManager
+import com.vaishnav.safenet.domain.TakeControlLogic
 import com.vaishnav.safenet.domain.VoiceAnswer
 import java.util.Locale
 
@@ -71,6 +73,8 @@ class GuardianCallActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var consecutiveErrors = 0
+    private var sessionLanguage = "hi-IN"
+    private var listeningSinceMs = 0L
 
     private val store get() = (application as SafeNetApp).localStore
 
@@ -97,6 +101,15 @@ class GuardianCallActivity : Activity() {
 
         // One recognizer at a time: this screen owns the mic while visible.
         sendServiceAction(JourneyService.ACTION_VOICE_PAUSE)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            heardView.text = "Allow microphone so Iris can hear madad / help…"
+            try {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
+            } catch (e: Exception) { /* tap buttons still work */ }
+        }
+        if (mode == Mode.TAKEOVER) maybePlaceGuardianCall()
         initTts()
         handler.post(tickRunnable)
     }
@@ -128,6 +141,52 @@ class GuardianCallActivity : Activity() {
         // Hand the mic back to the service (it re-checks consent + mode).
         sendServiceAction(JourneyService.ACTION_VOICE_RESUME)
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 41 &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
+            promptSpoken = false
+            speakPromptThenListen()
+        } else if (requestCode == 41) {
+            heardView.text = "Microphone permission is off — please tap a button."
+        }
+    }
+
+    /** Iris take-control: call guardian 1 (direct with consent, else dialer). */
+    private fun maybePlaceGuardianCall() {
+        val iid = store.takeoverIncidentId
+        if (iid.isBlank()) return
+        val line = DispatchManager.placeGuardianCall(
+            application as SafeNetApp, iid
+        )
+        if (line != null) heardView.text = line
+    }
+
+    /** WhatsApp fallback: open guardian 1 chat, alert + location pre-filled. */
+    private fun openWhatsAppGuardian() {
+        val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
+        if (guardian == null) {
+            heardView.text = "No guardian in your circle yet."
+            return
+        }
+        val fix = store.lastFix()
+        val loc = if (fix != null)
+            "My location: https://maps.google.com/?q=${fix.lat},${fix.lng}"
+        else "Location unavailable right now."
+        val url = TakeControlLogic.whatsAppUrl(
+            guardian.phone,
+            "SafeNet alert: I need help. $loc Please call me and come if you can."
+        )
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            heardView.text = "WhatsApp could not be opened on this phone."
+        }
     }
 
     private fun modeFromIntent(intent: Intent?): Mode =
@@ -213,6 +272,23 @@ class GuardianCallActivity : Activity() {
         root.addView(safeButton, lp)
         root.addView(helpButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         root.addView(call112Button, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
+        val whatsappButton = Button(this).apply {
+            text = "WhatsApp guardian (alert + location)"
+            textSize = 17f
+            minHeight = dp(60)
+            setOnClickListener { openWhatsAppGuardian() }
+        }
+        root.addView(whatsappButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
+        val callGuardianButton = Button(this).apply {
+            text = "Call guardian 1 now"
+            textSize = 17f
+            minHeight = dp(60)
+            setOnClickListener {
+                store.lastDirectCallIncidentId = ""
+                maybePlaceGuardianCall()
+            }
+        }
+        root.addView(callGuardianButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -257,6 +333,12 @@ class GuardianCallActivity : Activity() {
                 // Keep the service recognizer paused while this screen
                 // owns the mic (service auto-resumes if heartbeats stop).
                 val now = System.currentTimeMillis()
+                if (listening && listeningSinceMs > 0 && now - listeningSinceMs > 12_000) {
+                    // Wedged session: cancel and restart in the other language.
+                    listening = false
+                    try { recognizer?.cancel() } catch (e: Exception) { /* ignore */ }
+                    scheduleRestart(400)
+                }
                 if (now - lastPauseHeartbeatMs > 20_000) {
                     lastPauseHeartbeatMs = now
                     sendServiceAction(JourneyService.ACTION_VOICE_PAUSE)
@@ -274,6 +356,7 @@ class GuardianCallActivity : Activity() {
                 mode = Mode.TAKEOVER
                 promptSpoken = false
                 applyModeUi()
+                maybePlaceGuardianCall()
                 speakPromptThenListen()
             }
             !takeover && mode == Mode.TAKEOVER -> {
@@ -406,17 +489,25 @@ class GuardianCallActivity : Activity() {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, sessionLanguage)
                 putExtra(
                     "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", // no public constant
                     arrayOf("en-IN", "hi-IN")
                 )
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    1800L
+                )
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
             listening = true
-            heardView.text = "Listening… say \"I am safe\" or \"madad\""
+            listeningSinceMs = System.currentTimeMillis()
+            heardView.text = "Listening ($sessionLanguage)… say \"I am safe\" or \"madad\""
             VoiceStatusStore.setStatus(
                 this, "Guardian Call listening for your answer.",
                 listening = true, mode = mode.name
@@ -429,11 +520,16 @@ class GuardianCallActivity : Activity() {
     }
 
     private fun scheduleRestart(delayMs: Long) {
+        // Alternate Hindi/English sessions: "help" is often missed by a
+        // hi-IN-only session and "madad" by an en-IN-only one.
+        sessionLanguage = if (sessionLanguage == "hi-IN") "en-IN" else "hi-IN"
         handler.postDelayed({ startListening() }, delayMs)
     }
 
     private val recognitionListener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) {
+            heardView.text = "Listening ($sessionLanguage)… say \"I am safe\" or \"madad\""
+        }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
@@ -477,6 +573,7 @@ class GuardianCallActivity : Activity() {
             val heard = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 .orEmpty()
+            if (heard.isNotEmpty()) heardView.text = "Heard: \"${heard.first()}\"…"
             // Help may fire early on a partial; a safe answer never does.
             if (VoiceFuzzy.classifyAll(heard) == VoiceAnswer.HELP) {
                 handleAnswer(VoiceAnswer.HELP)
@@ -529,6 +626,7 @@ class GuardianCallActivity : Activity() {
         answered = false
         applyModeUi()
         heardView.text = "Iris is taking over…"
+        handler.postDelayed({ if (!destroyed) maybePlaceGuardianCall() }, 900)
         handler.postDelayed({ if (!destroyed) speakPromptThenListen() }, 1_200)
     }
 

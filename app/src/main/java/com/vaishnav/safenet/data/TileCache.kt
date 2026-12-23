@@ -55,13 +55,17 @@ class TileCache(context: Context) {
     }
 
     /** Download the current area (called only from an explicit UI tap). */
-    suspend fun downloadCurrentArea(lat: Double, lng: Double): TileDownloadResult =
+    suspend fun downloadCurrentArea(
+        lat: Double, lng: Double,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): TileDownloadResult =
         withContext(Dispatchers.IO) {
             val tiles = TileLogic.tilesForArea(lat, lng)
             var downloaded = 0
             var already = 0
             var failed = 0
-            for (tile in tiles) {
+            for ((index, tile) in tiles.withIndex()) {
+                onProgress?.invoke(index, tiles.size)
                 if (cachedFile(tile) != null) { already++; continue }
                 if (status().bytes >= TileLogic.MAX_CACHE_BYTES) {
                     failed += tiles.size - downloaded - already - failed
@@ -72,14 +76,21 @@ class TileCache(context: Context) {
                         connectTimeout = 10_000
                         readTimeout = 15_000
                         // OSM tile policy: identify the app, no spoofed browser UA.
-                        setRequestProperty("User-Agent", "SafeNet-Android/1.0 (women-safety app; offline area cache)")
+                        setRequestProperty("User-Agent", "SafeNet-Android/1.5 (women-safety app; offline area cache)")
                     }
-                    conn.inputStream.use { input ->
+                    if (conn.responseCode != 200) {
+                        failed++
+                    } else conn.inputStream.use { input ->
                         val target = fileFor(tile)
                         target.parentFile?.mkdirs()
                         val tmp = File(target.parentFile, target.name + ".tmp")
                         tmp.outputStream().use { input.copyTo(it) }
-                        if (tmp.length() > 0 && tmp.renameTo(target)) downloaded++
+                        // Validate PNG magic so an error page is never
+                        // cached as a "tile" that renders blank offline.
+                        val head = ByteArray(4)
+                        val isPng = tmp.inputStream().use { it.read(head) == 4 } &&
+                            head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte()
+                        if (isPng && tmp.length() > 0 && tmp.renameTo(target)) downloaded++
                         else { tmp.delete(); failed++ }
                     }
                     conn.disconnect()

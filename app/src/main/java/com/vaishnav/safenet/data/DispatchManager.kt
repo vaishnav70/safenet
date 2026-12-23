@@ -1,6 +1,7 @@
 package com.vaishnav.safenet.data
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.telephony.SmsManager
@@ -11,7 +12,9 @@ import com.vaishnav.safenet.domain.DispatchState
 import com.vaishnav.safenet.domain.GuardianContact
 import com.vaishnav.safenet.domain.GuardianContactLogic
 import com.vaishnav.safenet.domain.IncidentLogic
+import com.vaishnav.safenet.domain.CallMode
 import com.vaishnav.safenet.domain.SmsMode
+import com.vaishnav.safenet.domain.TakeControlLogic
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
@@ -82,6 +85,9 @@ object DispatchManager {
         "sms_intent_queued" -> "SMS ready - one tap to send (not sent yet)"
         "sms_failed" -> "SMS failed to send from this phone"
         "sms_invalid_number" -> "SMS not sent - guardian number looks invalid"
+        "call_placed" -> "Iris placed the call to this guardian"
+        "dial_opened" -> "Dialer opened pre-filled - tap call"
+        "whatsapp_ready" -> "WhatsApp alert ready - one tap to send/call in WhatsApp"
         else -> DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
     }
 
@@ -358,6 +364,28 @@ object DispatchManager {
                 }
             }
 
+            // WhatsApp fallback step: no public API can auto-send or
+            // auto-call on WhatsApp, so Iris prepares the wa.me chat with
+            // the alert + location pre-filled; one tap sends / calls.
+            val waRecord = records.firstOrNull { it.channel == "whatsapp" }
+            if (waRecord != null && waRecord.state == "queued") {
+                store.updateDispatchState(waRecord.id, "whatsapp_ready")
+                store.enqueue(
+                    "whatsapp_intent",
+                    JSONObject()
+                        .put("incident_id", incident.id)
+                        .put("guardian_id", guardian.guardianId)
+                        .put("guardian_name", guardian.name)
+                        .put("phone", guardian.phone)
+                        .put("wa_url", TakeControlLogic.whatsAppUrl(guardian.phone, message))
+                )
+                if (cycle == 1) store.addTimeline(
+                    incident.id,
+                    "Guardian $n (${guardian.name}): WhatsApp alert ready with " +
+                        "location - one tap to send or call in WhatsApp."
+                )
+            }
+
             // Priority sequence pacing: guardians are contacted one after
             // another, not in a single burst.
             if (index < sequence.lastIndex) delay(GUARDIAN_SEQUENCE_DELAY_MS)
@@ -394,6 +422,55 @@ object DispatchManager {
         } catch (e: Exception) {
             // SecurityException (permission revoked), no SIM, radio off, etc.
             false
+        }
+    }
+
+    /**
+     * Iris take-control call to guardian 1 (priority order). With
+     * CALL_PHONE permission + direct-call consent, places the call itself
+     * (ACTION_CALL); otherwise opens the dialer pre-filled (ACTION_DIAL).
+     * Idempotent per incident. Returns a short status line, or null when
+     * there is no guardian / the call was already placed for this incident.
+     */
+    fun placeGuardianCall(app: SafeNetApp, incidentId: String): String? {
+        val store = app.localStore
+        if (store.lastDirectCallIncidentId == incidentId) return null
+        val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
+            ?: return null
+        val mode = TakeControlLogic.callMode(
+            callPermissionGranted = ContextCompat.checkSelfPermission(
+                app, Manifest.permission.CALL_PHONE
+            ) == PackageManager.PERMISSION_GRANTED,
+            directCallConsent = store.directCallConsent
+        )
+        val number = IncidentLogic.normalizeIndianMobile(guardian.phone)
+        val intent = Intent(
+            if (mode == CallMode.DIRECT_CALL) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+            Uri.parse("tel:$number")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            app.startActivity(intent)
+            store.lastDirectCallIncidentId = incidentId
+            val state = if (mode == CallMode.DIRECT_CALL) "call_placed" else "dial_opened"
+            store.dispatchRecords(incidentId)
+                .firstOrNull { it.guardianId == guardian.id && it.channel == "dial" }
+                ?.let { store.updateDispatchState(it.id, state) }
+            val line = if (mode == CallMode.DIRECT_CALL)
+                "Iris is calling ${guardian.name} now."
+            else
+                "Dialer opened for ${guardian.name} - tap call. " +
+                    "Turn on direct-call consent in setup for hands-free calling."
+            store.addTimeline(incidentId, line)
+            line
+        } catch (e: Exception) {
+            // Background-activity restrictions / no dialer: the takeover
+            // screen button and SMS/WhatsApp steps still work.
+            store.addTimeline(
+                incidentId,
+                "Could not open the call to ${guardian.name} automatically; " +
+                    "use the call button on the Iris screen."
+            )
+            null
         }
     }
 

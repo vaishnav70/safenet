@@ -26,6 +26,10 @@
          one-tap sms: intent record instead of sending. Normal SMS charges
          apply; delivery is not confirmed. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Iris take-control: place the call to guardian 1 during a takeover
+         ONLY with this permission + explicit in-app direct-call consent;
+         otherwise SafeNet only opens the dialer pre-filled. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Keeps the CPU awake during the 30s fall countdown and an active
          takeover so the countdown/escalation timers fire with screen off.
          Acquired with a timeout and released on stand-down. -->

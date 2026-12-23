@@ -1086,7 +1086,9 @@ private fun HomeScreen(
         tileBusy = true
         tileMessage = "Downloading map area around you…"
         scope.launch {
-            val r = tileCache.downloadCurrentArea(f.lat, f.lng)
+            val r = tileCache.downloadCurrentArea(f.lat, f.lng) { done, total ->
+                tileMessage = "Downloading offline map… $done/$total tiles"
+            }
             tileStatus = r.status
             tileMessage = r.message
             tileBusy = false
@@ -1203,7 +1205,7 @@ private fun HomeScreen(
             Modifier.fillMaxWidth().padding(vertical = 6.dp)
                 // Discreet SOS gesture on the whole hero card.
                 .tripleTap { tripleTapSos() },
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(26.dp),
             colors = CardDefaults.cardColors(
                 containerColor = if (isHighContrast()) Color.White else glassFillStrongColor(),
                 contentColor = if (isHighContrast()) Color.Black else inkColor()
@@ -1431,11 +1433,18 @@ private fun HomeScreen(
         ) {
             Card(
                 Modifier.weight(1f).clickable {
-                    if (!guardianCallRunning) {
-                        guardianCallRunning = true
-                        speakHindi(context,
-                            "Main yahin hoon, behan. Kya tumhe madad chahiye? Madad bolo, ya main theek hoon bolo.")
-                        status = "Guardian Call started — answer below."
+                    // Real Guardian Call: full-screen Iris screen that
+                    // speaks, then LISTENS for madad/help/main theek hoon.
+                    guardianCallRunning = true
+                    status = "Guardian Call started — Iris is listening on the full screen."
+                    try {
+                        androidx.core.content.ContextCompat.startForegroundService(
+                            context,
+                            Intent(context, JourneyService::class.java)
+                                .setAction(JourneyService.ACTION_START_GUARDIAN_CALL)
+                        )
+                    } catch (e: Exception) {
+                        status = "Could not start Guardian Call: ${e.message}"
                     }
                 },
                 shape = RoundedCornerShape(20.dp),
@@ -1453,8 +1462,8 @@ private fun HomeScreen(
                     Text("Guardian Call", fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (guardianCallRunning) "Asking you now — answer below."
-                        else "SafeNet checks on you in Hindi. Say madad for help.",
+                        if (guardianCallRunning) "Iris is listening — say madad or main theek hoon."
+                        else "Iris checks on you and listens. Say madad / help for takeover.",
                         style = MaterialTheme.typography.bodySmall, color = mutedColor()
                     )
                     Spacer(Modifier.height(8.dp))
@@ -1492,6 +1501,44 @@ private fun HomeScreen(
                         color = accentColor(), fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+
+        // ---- your circle strip ----
+        SectionCard("Your circle · ${guardians.size} guardian(s)") {
+            if (guardians.isEmpty()) {
+                Text(
+                    "No guardians yet — add family/friends so Iris can call, " +
+                        "SMS and WhatsApp them in a takeover.",
+                    color = mutedColor()
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onOpenCircle,
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text("Add guardians", maxLines = 1) }
+            } else {
+                guardians.take(3).forEach { g ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Shield, null, tint = accentColor(),
+                            modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(g.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("${g.relation} · priority ${g.priority}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = mutedColor(), maxLines = 1)
+                        }
+                        TextButton(onClick = { dial(context, g.phone) }) { Text("Call") }
+                        TextButton(onClick = {
+                            sendWhatsApp(context, g.phone, alertText(fix))
+                        }) { Text("WhatsApp") }
+                    }
+                }
+                TextButton(onClick = onOpenCircle) { Text("Manage circle →") }
             }
         }
 
@@ -1892,13 +1939,17 @@ private fun IrisAgentCard(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Protected by design: monitoring only with your consent and a " +
+            "Iris is SafeNet's own on-device agent — no third-party AI " +
+                "service receives your voice, location or incident data. " +
+                "Monitoring runs on this phone; sync goes only to your own " +
+                "SafeNet backend. Protected by design: monitoring only with your consent and a " +
                 "visible notification, every incident action is audit-logged, " +
                 "and location goes only to your circle during a journey or " +
-                "incident — never sold, never ads. Automatic call/SMS to " +
-                "guardians is provider-pending until the telephony provider " +
-                "is connected; until then Iris queues dispatch and you get " +
-                "one-tap SMS/WhatsApp/call buttons.",
+                "incident — never sold, never ads. In a takeover Iris calls " +
+                "guardian 1 directly (with your direct-call consent), sends " +
+                "SMS and prepares WhatsApp alerts; cloud auto-call to all " +
+                "guardians is provider-pending until a telephony provider " +
+                "is connected.",
             style = MaterialTheme.typography.bodySmall, color = mutedColor()
         )
         if (!guardianModeOn) {
@@ -2150,6 +2201,67 @@ private fun PermissionsSetupSection(
                     )
                 }
             }
+        }
+        val directCallOn = remember(tick) { app.localStore.directCallConsent }
+        val directCallPerm = remember(tick) {
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CALL_PHONE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+        ChecklistRow(
+            done = directCallOn && directCallPerm,
+            title = "Iris direct call to guardian 1",
+            subtitle = when {
+                directCallOn && directCallPerm ->
+                    "On — in a takeover Iris calls guardian 1 itself, hands-free."
+                directCallOn ->
+                    "Consent on. Allow the phone-call permission so Iris can place the call."
+                else ->
+                    "Off — Iris only opens the dialer pre-filled. Turn on for " +
+                        "hands-free calling in a takeover."
+            },
+            actionLabel = if (directCallOn && directCallPerm) "Turn off" else "Turn on"
+        ) {
+            if (directCallOn && directCallPerm) {
+                app.localStore.directCallConsent = false
+                message = "Saved ✓ Direct-call consent off."
+            } else {
+                app.localStore.directCallConsent = true
+                if (!directCallPerm) {
+                    permissionLauncher.launch(Manifest.permission.CALL_PHONE)
+                }
+                message = "Saved ✓ Direct-call consent on."
+            }
+            tick++
+        }
+        val directSmsOn = remember(tick) { app.localStore.smsFallbackConsent }
+        val directSmsPerm = remember(tick) {
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.SEND_SMS
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+        ChecklistRow(
+            done = directSmsOn && directSmsPerm,
+            title = "Iris direct SMS to guardians",
+            subtitle = when {
+                directSmsOn && directSmsPerm ->
+                    "On — takeover SMS with location sends automatically."
+                directSmsOn -> "Consent on. Allow SMS permission to send automatically."
+                else -> "Off — SMS is queued for one-tap send in a takeover."
+            },
+            actionLabel = if (directSmsOn && directSmsPerm) "Turn off" else "Turn on"
+        ) {
+            if (directSmsOn && directSmsPerm) {
+                app.localStore.smsFallbackConsent = false
+                message = "Saved ✓ Direct-SMS consent off."
+            } else {
+                app.localStore.smsFallbackConsent = true
+                if (!directSmsPerm) {
+                    permissionLauncher.launch(Manifest.permission.SEND_SMS)
+                }
+                message = "Saved ✓ Direct-SMS consent on."
+            }
+            tick++
         }
         ChecklistRow(
             done = accessibilityOn,

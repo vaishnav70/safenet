@@ -60,6 +60,18 @@ class LocalStore(context: Context) {
     var smsFallbackConsent: Boolean
         get() = safeBoolean("sms_fallback_consent")
         set(v) { prefs.edit().putBoolean("sms_fallback_consent", v).commit() }
+    /**
+     * Direct-call consent (off by default). With CALL_PHONE permission
+     * AND this toggle on, Iris places the call to guardian 1 itself
+     * during a takeover; otherwise it only opens the dialer pre-filled.
+     */
+    var directCallConsent: Boolean
+        get() = safeBoolean("direct_call_consent")
+        set(v) { prefs.edit().putBoolean("direct_call_consent", v).commit() }
+    /** Incident for which Iris already placed/opened the guardian call. */
+    var lastDirectCallIncidentId: String
+        get() = safeString("last_direct_call_incident") ?: ""
+        set(v) { prefs.edit().putString("last_direct_call_incident", v).commit() }
 
     // ---- fall / wake trigger flags (set by JourneyService, read by UI) ----
     /** Epoch ms when a suspected-fall countdown ends; 0 = none pending. */

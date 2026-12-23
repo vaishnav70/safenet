@@ -17,7 +17,7 @@ import kotlin.math.tan
 
 // ------------------------------------------------------------------ tiles
 data class TileCoord(val zoom: Int, val x: Int, val y: Int) {
-    val url: String get() = "https://tile.openstreetmap.org/$zoom/$x/$y.png"
+    val url: String get() = "https://${"abcd"[(x + y) % 4]}.basemaps.cartocdn.com/light_all/$zoom/$x/$y.png"
     val relativePath: String get() = "$zoom/$x/$y.png"
 }
 
@@ -566,7 +566,7 @@ object MapHtml {
 <div id="map"></div><svg id="overlay"></svg>
 <div id="label">SafeNet map</div>
 <div id="status">Loading map tiles&#8230;</div>
-<div id="attr">&copy; OpenStreetMap contributors</div>
+<div id="attr">&copy; OpenStreetMap contributors &copy; CARTO</div>
 <script>
 var centreLat=$cLat, centreLng=$cLng, zoom=$safeZoom;
 var follow=true;
@@ -624,7 +624,7 @@ function render(){
       el.onerror=function(){ tilesFailed++; this.style.display='none';
         if(tilesLoaded===0) statusEl.textContent='Map tiles unavailable';
         bridge('onTileResult',false); };
-      el.src='https://tile.openstreetmap.org/'+key+'.png';
+      el.src='https://'+'abcd'[(wrapped+ty)%4]+'.basemaps.cartocdn.com/light_all/'+key+'.png';
       tileEls[key]=el; map.appendChild(el);
     }
     el.style.left=(tx*256-originX)+'px';
@@ -712,5 +712,34 @@ window.onresize=render;
 render(); setTimeout(render,150); setTimeout(render,600);
 </script></body></html>
 """.trimIndent()
+    }
+}
+
+// ------------------------------------------------------------ take control
+enum class CallMode { DIRECT_CALL, DIAL_FALLBACK }
+
+/**
+ * Iris take-control calling: with CALL_PHONE permission AND explicit
+ * in-app consent, Iris places the call to guardian 1 itself
+ * (ACTION_CALL). Without either, it only opens the dialer pre-filled
+ * (ACTION_DIAL) — the user taps call. WhatsApp has no public API to
+ * place a call or auto-send, so the fallback is a wa.me chat link with
+ * the alert pre-filled; sending/calling inside WhatsApp is one user tap.
+ */
+object TakeControlLogic {
+    fun callMode(callPermissionGranted: Boolean, directCallConsent: Boolean): CallMode =
+        if (callPermissionGranted && directCallConsent) CallMode.DIRECT_CALL
+        else CallMode.DIAL_FALLBACK
+
+    /** wa.me link with pre-filled alert text (digits only, country code kept). */
+    fun whatsAppUrl(rawPhone: String, message: String): String {
+        val digits = rawPhone.filter { it.isDigit() }
+        val intl = when {
+            digits.length == 10 -> "91$digits"
+            digits.startsWith("0") && digits.length == 11 -> "91" + digits.drop(1)
+            else -> digits
+        }
+        val encoded = java.net.URLEncoder.encode(message, "UTF-8").replace("+", "%20")
+        return "https://wa.me/$intl?text=$encoded"
     }
 }
