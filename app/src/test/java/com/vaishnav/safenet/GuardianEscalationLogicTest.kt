@@ -18,12 +18,21 @@ class GuardianEscalationLogicTest {
         assertEquals(0, d.guardianIndex)
     }
 
-    @Test fun waitsThirtySecondsThenCallsGuardian2() {
+    @Test fun manualDefaultWaitsForTapNotAutoDial() {
         val attempts = listOf(Attempt("g1", t0, "call_placed"))
         val early = GuardianEscalationLogic.decide(ids, attempts, false, false, t0 + 29_000)
         assertEquals(Action.WAIT, early.action)
         assertEquals(1, early.guardianIndex)
+        // Default OFF: 30s passing must NOT auto-dial guardian 2.
         val due = GuardianEscalationLogic.decide(ids, attempts, false, false, t0 + 30_000)
+        assertEquals(Action.AWAIT_MANUAL, due.action)
+        assertEquals(1, due.guardianIndex)
+    }
+
+    @Test fun autoChainOptInCallsGuardian2AfterThirtySeconds() {
+        val attempts = listOf(Attempt("g1", t0, "call_placed"))
+        val due = GuardianEscalationLogic.decide(
+            ids, attempts, false, false, t0 + 30_000, autoChainEnabled = true)
         assertEquals(Action.CALL_NEXT, due.action)
         assertEquals(1, due.guardianIndex)
     }
@@ -33,7 +42,7 @@ class GuardianEscalationLogicTest {
             Attempt("g1", t0, "no_ack_30s"),
             Attempt("g2", t0 + 30_000, "call_placed")
         )
-        val d = GuardianEscalationLogic.decide(ids, attempts, false, false, t0 + 60_000)
+        val d = GuardianEscalationLogic.decide(ids, attempts, false, false, t0 + 60_000, autoChainEnabled = true)
         assertEquals(Action.CALL_NEXT, d.action)
         assertEquals(2, d.guardianIndex)
         val all = attempts + Attempt("g3", t0 + 60_000, "dial_opened")
@@ -94,7 +103,14 @@ class GuardianEscalationLogicTest {
             names, emptyList(), false, false, t0).contains("guardian 1 of 3"))
         val mid = GuardianEscalationLogic.statusLine(
             names, listOf(Attempt("g1", t0, "call_placed")), false, false, t0 + 10_000)
-        assertTrue(mid.contains("Next: guardian 2 (Papa) in 20s"))
+        assertTrue(mid.contains("Tap Call next guardian (Papa)"))
+        assertTrue(mid.contains("will not auto-dial"))
+        val midAuto = GuardianEscalationLogic.statusLine(
+            names, listOf(Attempt("g1", t0, "call_placed")), false, false,
+            t0 + 10_000, autoChainEnabled = true)
+        assertTrue(midAuto.contains("Next: guardian 2 (Papa) in 20s"))
+        assertTrue(GuardianEscalationLogic.AUTO_CHAIN_WARNING
+            .contains("OFF by default"))
         val done = GuardianEscalationLogic.statusLine(names, listOf(
             Attempt("g1", t0, "no_ack_30s"),
             Attempt("g2", t0 + 30_000, "no_ack_30s"),

@@ -113,6 +113,22 @@ class LocalStore(context: Context) {
     var whatsappPreparedChainEnabled: Boolean
         get() = safeBoolean("whatsapp_prepared_chain", true)
         set(v) { prefs.edit().putBoolean("whatsapp_prepared_chain", v).commit() }
+    /**
+     * 2.5.0 automatic guardian escalation opt-in (OFF by default).
+     * Off = big manual Call next guardian button; SafeNet never blind
+     * auto-dials guardian 2/3 and risks interrupting a live call.
+     * On = dial next guardian after 30s without acknowledgement.
+     */
+    var autoEscalationChainEnabled: Boolean
+        get() = safeBoolean("auto_escalation_chain")
+        set(v) { prefs.edit().putBoolean("auto_escalation_chain", v).commit() }
+    /** 2.5.0 monitoring heartbeat: service-alive proof for armed health. */
+    var monitoringHeartbeatAtMs: Long
+        get() = safeLong("monitoring_heartbeat_at")
+        set(v) = prefs.edit().putLong("monitoring_heartbeat_at", v).apply()
+    var monitoringArmedAtMs: Long
+        get() = safeLong("monitoring_armed_at")
+        set(v) { prefs.edit().putLong("monitoring_armed_at", v).commit() }
     /** Incident for which auto-reassurance already showed. */
     var reassuranceShownIncidentId: String
         get() = safeString("reassurance_shown_incident") ?: ""
@@ -176,10 +192,29 @@ class LocalStore(context: Context) {
      */
     var takeoverIncidentId: String
         get() = safeString("takeover_incident_id") ?: ""
-        set(v) = prefs.edit().putString("takeover_incident_id", v).apply()
+        // commit: must survive process death immediately after takeover.
+        set(v) { prefs.edit().putString("takeover_incident_id", v).commit() }
     var takeoverStartedAtMs: Long
         get() = safeLong("takeover_started_at")
-        set(v) = prefs.edit().putLong("takeover_started_at", v).apply()
+        set(v) { prefs.edit().putLong("takeover_started_at", v).commit() }
+
+    // ---- 2.5.0 persisted escalation snapshot (process-death recovery) ----
+    fun saveEscalationSnapshot(
+        snapshot: com.vaishnav.safenet.domain.EscalationSnapshot
+    ) {
+        prefs.edit().putString(
+            "escalation_snapshot",
+            com.vaishnav.safenet.domain.ReliabilityLogic.encodeSnapshot(snapshot)
+        ).commit()
+    }
+
+    fun escalationSnapshot(): com.vaishnav.safenet.domain.EscalationSnapshot? =
+        com.vaishnav.safenet.domain.ReliabilityLogic
+            .decodeSnapshot(safeString("escalation_snapshot"))
+
+    fun clearEscalationSnapshot() {
+        prefs.edit().remove("escalation_snapshot").commit()
+    }
 
     // ---- Iris dispatch records ----
     fun dispatchRecords(incidentId: String): List<DispatchRecord> =

@@ -5,6 +5,29 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.5.0 (versionCode 21) - safer escalation + reliability (AI team)
+
+- **Automatic escalation opt-in, OFF by default** (More -> Privacy &
+  voice trigger, with warning): a blind 30s timer can interrupt a
+  guardian who actually answered, and Android cannot reliably tell
+  whether a human picked up. Default is the big manual
+  **Call next guardian** button (lock-screen takeover + Home).
+  Opt-in ON restores guardian 1 -> 2 -> 3 every 30s.
+- **Persisted incident/escalation state:** takeover id/start commit to
+  disk immediately; an escalation snapshot (next guardian, deadline,
+  last attempt, ack/stand-down) is saved on every step and restored
+  after process death/reboot with an honest resume timeline line.
+- **Heartbeat armed health:** monitoring service writes a heartbeat
+  every 15s; Home shows Monitoring healthy / may-be-dead with
+  **Tap to re-arm** instead of falsely claiming armed.
+- **Honest statuses, separate counts:** prepared/opened (not sent) vs
+  sent/placed (delivery not confirmed) vs acknowledged are never
+  merged. Call placed != answered; WhatsApp opened != sent.
+- **Private notification, truthful wording:** lock screen still shows
+  only neutral "SafeNet / Open SafeNet"; unlocked shade says what is
+  really on (Journey listening / location sharing / contacting
+  guardians / safe check). No secret/hidden/invisible claims.
+
 ## 2.4.0 (versionCode 20) - guardian escalation chain
 
 - **Why guardian 2 was never called:** takeover placed exactly one SIM

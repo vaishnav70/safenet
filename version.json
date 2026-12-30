@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.4.0: guardian escalation chain - guardian 1 call, no acknowledgement in 30s auto-calls guardian 2, then 3; ack/stand-down stops chain; reassurance after whole chain; WhatsApp prepared message for every guardian in chain (option in More). Same signing key - installs over old app.",
-  "versionCode": 20,
-  "versionName": "2.4.0"
+  "changelog": "SafeNet 2.5.0: automatic guardian escalation is opt-in OFF by default with warning; big manual Call next guardian button is default so a live call is never interrupted. Escalation/incident state persists across process death, monitoring heartbeat shows armed health with Tap to re-arm, alert status separates prepared vs sent (delivery not confirmed) vs acknowledged, private notification wording is truthful. Same signing key - installs over old app.",
+  "versionCode": 21,
+  "versionName": "2.5.0"
 }

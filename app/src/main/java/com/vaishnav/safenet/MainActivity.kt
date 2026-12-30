@@ -1423,9 +1423,9 @@ private fun HomeScreen(
                 if (takeoverDispatch.isNotEmpty()) {
                     val acked = takeoverDispatch.count { it.state == "acknowledged" }
                     TimelineRow(
-                        "Guardian dispatch",
-                        "${takeoverDispatch.size} step(s) queued/sent · " +
-                            "$acked acknowledged",
+                        "Alert status (separate counts)",
+                        com.vaishnav.safenet.domain.ReliabilityLogic
+                            .statusSummary(takeoverDispatch.map { it.state }),
                         if (acked > 0) Mint else Amber
                     )
                     val chainAttempts = takeoverDispatch
@@ -1438,10 +1438,37 @@ private fun HomeScreen(
                         "Guardian escalation chain",
                         com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
                             guardians.map { it.name }, chainAttempts,
-                            acked > 0, false, System.currentTimeMillis()),
+                            acked > 0, false, System.currentTimeMillis(),
+                            app.localStore.autoEscalationChainEnabled),
                         if (acked > 0) Mint else Amber
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        val line = DispatchManager.placeNextGuardianCall(
+                            app, takeoverId)
+                        autoTrigger = line ?: "Could not open the next " +
+                            "guardian call. Use Call 112 if you can."
+                    },
+                    modifier = Modifier.fillMaxWidth().height(64.dp)
+                ) {
+                    Text(
+                        "Call next guardian",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (app.localStore.autoEscalationChainEnabled)
+                        "Automatic escalation opt-in is ON (30s timer)."
+                    else
+                        "Manual default: SafeNet will not auto-dial and " +
+                            "interrupt a guardian who answered.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mutedColor(),
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
         }
 
@@ -1805,8 +1832,14 @@ private fun HomeScreen(
                     }
                 }
                 Text(
-                    "Guardian chain: Iris calls guardian 1; no acknowledgement " +
-                        "in 30s and Iris automatically calls guardian 2, then 3. " +
+                    "Guardian chain: Iris calls guardian 1 first. " +
+                        if (app.localStore.autoEscalationChainEnabled)
+                            "Automatic opt-in ON: no acknowledgement in 30s " +
+                                "and Iris calls guardian 2, then 3. "
+                        else
+                            "Manual default: tap Call next guardian if they " +
+                                "do not answer; SafeNet will not auto-dial " +
+                                "and interrupt a live call. " +
                         "Acknowledgement or stand-down stops the chain. " +
                         "'No answer' below moves to the next guardian immediately. " +
                         "Cloud auto-call stays provider_pending until a telephony " +
@@ -1933,8 +1966,16 @@ private fun IrisAgentCard(
         }.getOrDefault("")
     }
     val journey = remember(tick) { store.activeJourney() }
-    val queueCount = remember(tick) { store.queue().size }
     val now = System.currentTimeMillis()
+    val monitoringExpected = guardianModeOn || journey != null ||
+        store.takeoverIncidentId.isNotBlank()
+    val heartbeatAt = remember(tick) { store.monitoringHeartbeatAtMs }
+    val armedHealthLine = com.vaishnav.safenet.domain.ReliabilityLogic
+        .armedHealthLine(monitoringExpected, heartbeatAt,
+            store.monitoringArmedAtMs, now)
+    val needsRearm = com.vaishnav.safenet.domain.ReliabilityLogic
+        .needsRearm(monitoringExpected, heartbeatAt, now)
+    val queueCount = remember(tick) { store.queue().size }
     val locationAgeMin = fix?.let { ((now - it.atMs) / 60_000L).coerceAtLeast(0L) }
     val safetyScore = remember(tick, guardianCount, fix?.atMs, offlineTileCount) {
         fun granted(perm: String) = runCatching {
@@ -2009,8 +2050,12 @@ private fun IrisAgentCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatusChip(
-                if (guardianModeOn) "Guardian Mode on" else "Guardian Mode off",
-                if (guardianModeOn) Mint else Amber
+                when {
+                    needsRearm -> "Monitoring may be dead — re-arm"
+                    guardianModeOn -> "Guardian Mode on"
+                    else -> "Guardian Mode off"
+                },
+                if (needsRearm) Danger else if (guardianModeOn) Mint else Amber
             )
             StatusChip(
                 when {
@@ -2036,6 +2081,20 @@ private fun IrisAgentCard(
             StatusChip("$guardianCount guardians", if (guardianCount > 0) Mint else Danger)
             if (dispatchCount > 0) StatusChip("Dispatch: $dispatchCount steps", Amber)
             if (queueCount > 0) StatusChip("Sync queue: $queueCount", Amber)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            armedHealthLine,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (needsRearm) Danger else mutedColor(),
+            fontWeight = FontWeight.SemiBold
+        )
+        if (needsRearm) {
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { JourneyService.startMonitoring(context) },
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+            ) { Text("Tap to re-arm monitoring") }
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -3492,6 +3551,8 @@ private fun MoreScreen(
     var highContrast by remember { mutableStateOf(app.localStore.highContrast) }
     var voiceConsent by remember { mutableStateOf(app.localStore.voiceTriggerConsent) }
     var alwaysListening by remember { mutableStateOf(app.localStore.alwaysListeningEnabled) }
+    var autoEscalation by remember {
+        mutableStateOf(app.localStore.autoEscalationChainEnabled) }
     var fallConsent by remember { mutableStateOf(app.localStore.fallDetectionConsent) }
     var triggerPhrase by remember { mutableStateOf(app.localStore.triggerPhrase) }
     var displayName by remember { mutableStateOf(app.localStore.displayName) }
@@ -3630,6 +3691,24 @@ private fun MoreScreen(
                 Switch(alwaysListening, {
                     alwaysListening = it; app.localStore.alwaysListeningEnabled = it
                     notice = "Saved \u2713 Always wake listening " + if (it) "on - restart monitoring to apply." else "off - Journey only."
+                })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Automatic guardian escalation (optional)",
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        com.vaishnav.safenet.domain.GuardianEscalationLogic
+                            .AUTO_CHAIN_WARNING,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(autoEscalation, {
+                    autoEscalation = it
+                    app.localStore.autoEscalationChainEnabled = it
+                    notice = "Saved ✓ Automatic escalation " +
+                        if (it) "ON (30s timer, warning understood)."
+                        else "OFF — manual Call next guardian default."
                 })
             }
             Spacer(Modifier.height(8.dp))

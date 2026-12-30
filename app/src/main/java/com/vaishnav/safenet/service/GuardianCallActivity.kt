@@ -60,6 +60,7 @@ class GuardianCallActivity : Activity() {
     private lateinit var heardView: TextView
     private lateinit var safeButton: Button
     private lateinit var helpButton: Button
+    private lateinit var callGuardianButton: Button
 
     private var mode: Mode = Mode.GUARDIAN_CALL
     private var guardianDeadlineMs: Long = 0L
@@ -308,10 +309,13 @@ class GuardianCallActivity : Activity() {
             setOnClickListener { openWhatsAppGuardian() }
         }
         root.addView(whatsappButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
-        val callGuardianButton = Button(this).apply {
-            text = "Call next guardian now"
-            textSize = 17f
-            minHeight = dp(60)
+        callGuardianButton = Button(this).apply {
+            // 2.5.0 default path: big manual next-guardian button.
+            text = "Call next guardian"
+            textSize = 21f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#B3261E"))
+            minHeight = dp(84)
             setOnClickListener {
                 val iid = store.takeoverIncidentId
                 if (iid.isNotBlank()) {
@@ -353,9 +357,14 @@ class GuardianCallActivity : Activity() {
             Mode.TAKEOVER -> {
                 titleView.text = "Iris is handling"
                 promptView.text =
-                    "Your location is sending. Iris calls guardian 1, " +
-                        "then guardian 2, then 3 - every 30s until one " +
-                        "acknowledges.\n" +
+                    "Your location is sending. Guardian 1 was called first. " +
+                        if (store.autoEscalationChainEnabled)
+                            "Automatic escalation is ON: next guardian in 30s " +
+                                "without acknowledgement.\n"
+                        else
+                            "Tap the big Call next guardian button if they " +
+                                "do not answer. SafeNet will not auto-dial " +
+                                "and interrupt a live call.\n" +
                         "Say \"I am safe\" to stand down."
                 safeButton.text = "I am safe — stand down"
                 helpButton.text = "Need help — contact again"
@@ -394,6 +403,27 @@ class GuardianCallActivity : Activity() {
         }
     }
 
+    /** Big-button label names the next uncalled guardian. */
+    private fun updateCallNextLabel() {
+        if (!::callGuardianButton.isInitialized) return
+        if (mode != Mode.TAKEOVER) {
+            callGuardianButton.text = "Call next guardian"
+            return
+        }
+        val guardians = store.guardians().sortedBy { it.priority }
+        val iid = store.takeoverIncidentId
+        val attempted = if (iid.isBlank()) emptySet() else store
+            .dispatchRecords(iid)
+            .filter { it.channel == "dial" &&
+                com.vaishnav.safenet.domain.GuardianEscalationLogic
+                    .isAttemptState(it.state) }
+            .map { it.guardianId }.toSet()
+        val next = guardians.firstOrNull { it.id !in attempted }
+        callGuardianButton.text = if (next != null)
+            "Call next guardian: ${next.name}"
+        else "Call guardian again"
+    }
+
     // ------------------------------------------------- countdown / syncing
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -401,6 +431,7 @@ class GuardianCallActivity : Activity() {
             if (!answered) {
                 syncModeFromStore()
                 updateCountdown()
+                updateCallNextLabel()
                 // Keep the service recognizer paused while this screen
                 // owns the mic (service auto-resumes if heartbeats stop).
                 val now = System.currentTimeMillis()

@@ -1,13 +1,14 @@
 package com.vaishnav.safenet.domain
 
 /**
- * Guardian escalation chain (2.4.0).
+ * Guardian escalation chain (2.5.0).
  *
  * Why guardian 2 was never called before: the takeover placed exactly one
  * SIM call (guardian 1, idempotent per incident) and then only repeated
  * SMS/audit cycles. This pure logic drives the missing chain:
- * call guardian 1 -> no acknowledgement within 30s -> call guardian 2 ->
- * no acknowledgement within 30s -> guardian 3 ... -> reassurance.
+ * Guardian 1 first. Automatic guardian 2 -> 3 dialling after 30s is
+ * OPT-IN, OFF by default: a blind timer can interrupt a guardian who
+ * answered. Default is a big manual Call next guardian button.
  *
  * Acknowledgement or stand-down stops the chain immediately. A manual
  * "no answer" outcome moves to the next guardian without waiting.
@@ -28,7 +29,7 @@ object GuardianEscalationLogic {
     )
 
     enum class Action {
-        CALL_NEXT, WAIT, CHAIN_COMPLETE, STOPPED_ACK,
+        CALL_NEXT, WAIT, AWAIT_MANUAL, CHAIN_COMPLETE, STOPPED_ACK,
         STOPPED_STANDDOWN, NO_GUARDIANS
     }
 
@@ -54,7 +55,8 @@ object GuardianEscalationLogic {
         attempts: List<Attempt>,
         acknowledged: Boolean,
         stoodDown: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        autoChainEnabled: Boolean = false
     ): Decision {
         if (stoodDown) return Decision(Action.STOPPED_STANDDOWN)
         if (acknowledged) return Decision(Action.STOPPED_ACK)
@@ -78,8 +80,11 @@ object GuardianEscalationLogic {
             return Decision(Action.CALL_NEXT, nextIndex)
         }
         val remaining = ACK_WAIT_MS - (nowMs - last.atMs)
-        return if (remaining <= 0L) Decision(Action.CALL_NEXT, nextIndex)
-        else Decision(Action.WAIT, nextIndex, remaining)
+        return when {
+            remaining > 0L -> Decision(Action.WAIT, nextIndex, remaining)
+            autoChainEnabled -> Decision(Action.CALL_NEXT, nextIndex)
+            else -> Decision(Action.AWAIT_MANUAL, nextIndex)
+        }
     }
 
     /** Reassurance shows only after the whole chain had its chance. */
@@ -90,7 +95,8 @@ object GuardianEscalationLogic {
         stoodDown: Boolean,
         alreadyShown: Boolean,
         nowMs: Long,
-        takeoverStartedAtMs: Long = 0L
+        takeoverStartedAtMs: Long = 0L,
+        autoChainEnabled: Boolean = false
     ): Boolean {
         if (alreadyShown || acknowledged || stoodDown) return false
         if (guardianIds.isEmpty()) {
@@ -98,7 +104,7 @@ object GuardianEscalationLogic {
             return takeoverStartedAtMs > 0L &&
                 nowMs - takeoverStartedAtMs >= ACK_WAIT_MS
         }
-        return decide(guardianIds, attempts, acknowledged, stoodDown, nowMs)
+        return decide(guardianIds, attempts, acknowledged, stoodDown, nowMs, autoChainEnabled)
             .action == Action.CHAIN_COMPLETE
     }
 
@@ -115,7 +121,8 @@ object GuardianEscalationLogic {
         attempts: List<Attempt>,
         acknowledged: Boolean,
         stoodDown: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        autoChainEnabled: Boolean = false
     ): String {
         if (stoodDown) return "Guardian chain stopped: stood down."
         if (acknowledged) return "Guardian chain stopped: a guardian acknowledged."
@@ -125,13 +132,21 @@ object GuardianEscalationLogic {
         return when {
             called == 0 ->
                 "Guardian chain: calling guardian 1 of ${guardianNames.size} " +
-                    "(${guardianNames[0]}). No acknowledgement in 30s = next guardian."
+                    "(${guardianNames[0]}). " + if (autoChainEnabled)
+                    "No acknowledgement in 30s = next guardian automatically."
+                    else "Tap Call next guardian if they do not answer."
             called < guardianNames.size -> {
                 val lastAt = attempts.maxOfOrNull { it.atMs } ?: nowMs
                 val waitSec = ((ACK_WAIT_MS - (nowMs - lastAt)).coerceAtLeast(0L) + 999L) / 1_000L
-                "Guardian chain: $called of ${guardianNames.size} called, " +
-                    "no acknowledgement yet. Next: guardian ${called + 1} " +
-                    "(${guardianNames[called]}) in ${waitSec}s if still no acknowledgement."
+                if (autoChainEnabled)
+                    "Guardian chain: $called of ${guardianNames.size} called, " +
+                        "no acknowledgement yet. Next: guardian ${called + 1} " +
+                        "(${guardianNames[called]}) in ${waitSec}s if still no acknowledgement."
+                else
+                    "Guardian chain: $called of ${guardianNames.size} called, " +
+                        "no acknowledgement confirmed yet. Tap Call next guardian " +
+                        "(${guardianNames[called]}) if guardian $called did not answer. " +
+                        "SafeNet will not auto-dial and interrupt a live call."
             }
             else ->
                 "Guardian chain complete: all ${guardianNames.size} guardian(s) " +
@@ -145,4 +160,11 @@ object GuardianEscalationLogic {
 
     fun timelineCalling(oneBasedIndex: Int, total: Int, name: String): String =
         "Guardian escalation $oneBasedIndex/$total: Iris is calling $name now."
+
+    const val AUTO_CHAIN_WARNING =
+        "Optional automatic escalation is OFF by default. If ON, SafeNet " +
+            "dials the next guardian after 30s without acknowledgement. " +
+            "Warning: Android cannot reliably tell whether a human answered, " +
+            "so this can interrupt a guardian who is already speaking. " +
+            "Manual Call next guardian is the safer default."
 }

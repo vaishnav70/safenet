@@ -120,6 +120,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private var fallCountdownJob: Job? = null
     private var guardianCallJob: Job? = null
     private var takeoverJob: Job? = null
+    private var heartbeatJob: Job? = null
     private var takeoverCycle = 0
     private var ackAnnounced = false
 
@@ -293,6 +294,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             stopSelf()
             return START_NOT_STICKY
         }
+        startHeartbeat()
         startLocationUpdates()
         startFallDetectionIfConsented()
         resumeTakeoverIfNeeded()
@@ -360,7 +362,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
      */
     private fun ensureForeground() {
         createChannels()
-        startForegroundSafely()
+        if (startForegroundSafely()) startHeartbeat()
         startLocationUpdates()
     }
 
@@ -455,6 +457,25 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private fun refreshNotification() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    /** 2.5.0 armed-health heartbeat: UI never claims armed when dead. */
+    private fun startHeartbeat() {
+        val now = System.currentTimeMillis()
+        if (store.monitoringArmedAtMs <= 0L ||
+            now - store.monitoringHeartbeatAtMs >
+                com.vaishnav.safenet.domain.ReliabilityLogic.HEARTBEAT_STALE_MS
+        ) store.monitoringArmedAtMs = now
+        store.monitoringHeartbeatAtMs = now
+        if (heartbeatJob?.isActive == true) return
+        heartbeatJob = scope.launch {
+            while (true) {
+                delay(com.vaishnav.safenet.domain.ReliabilityLogic
+                    .HEARTBEAT_INTERVAL_MS)
+                if (!foregroundStarted) break
+                store.monitoringHeartbeatAtMs = System.currentTimeMillis()
+            }
+        }
     }
 
     // -------------------------------------------------------- fall detection
@@ -630,6 +651,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         incidentId = takeover.incident.id
         store.takeoverIncidentId = takeover.incident.id
         store.takeoverStartedAtMs = System.currentTimeMillis()
+        DispatchManager.persistEscalationSnapshot(
+            app, takeover.incident.id, nextGuardianIndex = 0)
         lastTakeoverStartMs = store.takeoverStartedAtMs
         store.pendingFallDeadlineMs = 0L
         takeoverCycle = 1
@@ -688,7 +711,12 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         startLocationUpdates()
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(ALERT_NOTIF_ID, buildTakeoverNotification())
-        store.addTimeline(iid, "Iris takeover resumed; location sending, guardians already contacted.")
+        val snapshot = store.escalationSnapshot()?.takeIf { it.incidentId == iid }
+        store.addTimeline(iid, "Iris takeover resumed; location sending, guardians already contacted." +
+            if (snapshot != null) " " + com.vaishnav.safenet.domain
+                .ReliabilityLogic.snapshotResumeLine(
+                    snapshot, store.guardians().size)
+            else " Escalation state rebuilt from saved dispatch records.")
         // SMS/dispatch are idempotent, so a resume pass only re-audits
         // dispatch_requested; it does not re-SMS guardians.
         scope.launch {
@@ -761,10 +789,36 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                         com.vaishnav.safenet.domain.GuardianEscalationLogic
                             .Attempt(it.guardianId, it.updatedAtMs, it.state)
                     }
+                val autoChain = store.autoEscalationChainEnabled
                 val chain = com.vaishnav.safenet.domain.GuardianEscalationLogic.decide(
                     sequence.map { it.guardianId }, attempts,
                     acknowledged, stoodDown = false,
-                    nowMs = System.currentTimeMillis())
+                    nowMs = System.currentTimeMillis(),
+                    autoChainEnabled = autoChain)
+                // Persist escalation state every poll (only on change in
+                // practice: snapshot carries next index + deadline).
+                val nextIdx = when (chain.action) {
+                    com.vaishnav.safenet.domain.GuardianEscalationLogic
+                        .Action.CALL_NEXT,
+                    com.vaishnav.safenet.domain.GuardianEscalationLogic
+                        .Action.AWAIT_MANUAL,
+                    com.vaishnav.safenet.domain.GuardianEscalationLogic
+                        .Action.WAIT -> chain.guardianIndex
+                    else -> sequence.size
+                }
+                val lastAttempt = attempts.maxByOrNull { it.atMs }
+                val existing = store.escalationSnapshot()
+                if (existing == null || existing.incidentId != incidentId ||
+                    existing.nextGuardianIndex != nextIdx ||
+                    existing.acknowledged != acknowledged ||
+                    existing.lastAttemptState != (lastAttempt?.state ?: "")
+                ) {
+                    DispatchManager.persistEscalationSnapshot(
+                        app, incidentId, nextIdx,
+                        lastGuardianId = lastAttempt?.guardianId ?: "",
+                        lastAttemptState = lastAttempt?.state ?: "",
+                        acknowledged = acknowledged)
+                }
                 if (chain.action ==
                     com.vaishnav.safenet.domain.GuardianEscalationLogic.Action.CALL_NEXT &&
                     chain.guardianIndex in sequence.indices
@@ -790,13 +844,15 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     store.lastAutoTrigger = line ?:
                         com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
                             sequence.map { it.name }, attempts,
-                            acknowledged, false, System.currentTimeMillis())
+                            acknowledged, false, System.currentTimeMillis(),
+                            autoChain)
                     mainHandler.post { refreshNotification() }
                 } else if (!acknowledged && sequence.isNotEmpty()) {
                     store.lastAutoTrigger =
                         com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
                             sequence.map { it.name }, attempts,
-                            acknowledged, false, System.currentTimeMillis())
+                            acknowledged, false, System.currentTimeMillis(),
+                            autoChain)
                 }
 
                 if (com.vaishnav.safenet.domain.GuardianEscalationLogic.reassuranceDue(
@@ -804,7 +860,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                         acknowledged, stoodDown = false,
                         alreadyShown = store.reassuranceShownIncidentId == incidentId,
                         nowMs = System.currentTimeMillis(),
-                        takeoverStartedAtMs = store.takeoverStartedAtMs)) {
+                        takeoverStartedAtMs = store.takeoverStartedAtMs,
+                        autoChainEnabled = autoChain)) {
                     store.reassuranceShownIncidentId = incidentId
                     store.addTimeline(incidentId,
                         "Guardian chain complete: every guardian was called " +
@@ -891,7 +948,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         outcome.guardiansContacted == 0 ->
             "Iris is handling: location sending. No guardians in your circle to contact."
         outcome.smsSent > 0 ->
-            "Iris is handling: location sending, SMS sent to ${outcome.smsSent} guardian(s), " +
+            "Iris is handling: location sending, SMS handed to network for ${outcome.smsSent} guardian(s) (delivery not confirmed), " +
                 "auto-call provider pending."
         outcome.smsQueued > 0 ->
             "Iris is handling: location sending, contacting ${outcome.guardiansContacted} " +
@@ -1492,6 +1549,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     // -------------------------------------------------------------- lifecycle
     private fun stopMonitoring() {
+        heartbeatJob?.cancel()
+        store.monitoringArmedAtMs = 0L
         fallCountdownJob?.cancel()
         guardianCallJob?.cancel()
         takeoverJob?.cancel()
@@ -1515,6 +1574,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     }
 
     override fun onDestroy() {
+        heartbeatJob?.cancel()
         fallCountdownJob?.cancel()
         guardianCallJob?.cancel()
         takeoverJob?.cancel()
@@ -1537,7 +1597,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 CHANNEL_MONITORING, "SafeNet",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "SafeNet status."
+                description = "SafeNet monitoring status. Tap notification to manage or stop."
             }
         )
         nm.createNotificationChannel(
@@ -1545,7 +1605,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 CHANNEL_ALERTS, "SafeNet alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "SafeNet alerts."
+                description = "SafeNet safety alerts. Lock screen stays private."
                 enableVibration(true)
             }
         )
@@ -1570,8 +1630,13 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     }
 
     private fun monitoringStatusText(): String =
-        com.vaishnav.safenet.domain.WakeListeningLogic
-            .notificationText(journeyActiveNow())
+        com.vaishnav.safenet.domain.WakeListeningLogic.notificationText(
+            journeyActive = journeyActiveNow(),
+            listening = wakeListening,
+            takeoverActive = takeoverActive,
+            fallCheckActive = store.pendingFallDeadlineMs >
+                System.currentTimeMillis()
+        )
 
 
     /** 2.3.0: neutral lock-screen public version — reveals nothing. */
@@ -1642,9 +1707,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         val builder = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SafeNet")
-            .setContentText(
-                "Open SafeNet"
-            )
+            .setContentText("Safe check active — tap to respond.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -1668,7 +1731,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SafeNet")
-            .setContentText("Open SafeNet")
+            .setContentText("Guardian check — tap to respond.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -1691,7 +1754,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         val builder = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SafeNet")
-            .setContentText("SafeNet active")
+            .setContentText("SafeNet active — contacting guardians. Tap to manage.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)

@@ -82,18 +82,18 @@ object DispatchManager {
 
     fun stateLabel(state: String): String = when (state) {
         // Takeover SMS states (not part of the DispatchState plan enum).
-        "sms_sent" -> "SMS sent from this phone (delivery not confirmed)"
+        "sms_sent" -> "SMS handed to phone network — delivery not confirmed"
         "sms_intent_queued" -> "SMS ready - one tap to send (not sent yet)"
         "sms_failed" -> "SMS failed to send from this phone"
         "sms_invalid_number" -> "SMS not sent - guardian number looks invalid"
-        "call_placed" -> "Iris placed the call to this guardian"
-        "dial_opened" -> "Dialer opened pre-filled - tap call"
-        "whatsapp_ready" -> "WhatsApp alert ready - one tap to send/call in WhatsApp"
-        "whatsapp_sent" -> "WhatsApp alert sent (auto-send consent on)"
+        "call_placed" -> "Call placed — answered/acknowledged not confirmed"
+        "dial_opened" -> "Dialer opened pre-filled — call not placed yet, tap call"
+        "whatsapp_ready" -> "WhatsApp message prepared — not sent, one tap in WhatsApp"
+        "whatsapp_sent" -> "WhatsApp Send tapped (auto-send consent) — delivery/read not confirmed"
         "whatsapp_auto_pending" -> "WhatsApp opening - Iris will tap Send (consent on)"
         "no_ack_30s" -> "No acknowledgement in 30s - Iris moved to next guardian"
         "whatsapp_prepared" -> "WhatsApp message prepared - one tap to send (not sent yet)"
-        "whatsapp_opened" -> "WhatsApp chat opened with prepared message"
+        "whatsapp_opened" -> "WhatsApp chat opened — prepared message not sent yet"
         "whatsapp_skipped" -> "WhatsApp prepared only for guardian 1 (chain option off)"
         else -> DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
     }
@@ -531,15 +531,22 @@ object DispatchManager {
             store.lastDirectCallIncidentId = incidentId
             val state = if (mode == CallMode.DIRECT_CALL) "call_placed" else "dial_opened"
             dialRecord?.let { store.updateDispatchState(it.id, state) }
+            persistEscalationSnapshot(
+                app, incidentId, guardianIndex + 1, guardian.guardianId, state)
+            val autoChain = store.autoEscalationChainEnabled
             val line = if (mode == CallMode.DIRECT_CALL)
                 "Guardian escalation ${guardianIndex + 1}/${sequence.size}: " +
-                    "Iris is calling ${guardian.name} now. No acknowledgement " +
-                    "in 30s = Iris calls the next guardian."
+                    "Iris is calling ${guardian.name} now " +
+                    "(answered/acknowledged not confirmed). " +
+                    if (autoChain) "No acknowledgement in 30s = Iris calls " +
+                        "the next guardian automatically (your opt-in)."
+                    else "Tap Call next guardian if they do not answer — " +
+                        "SafeNet will not auto-dial and interrupt a live call."
             else
                 "Guardian escalation ${guardianIndex + 1}/${sequence.size}: " +
-                    "dialer opened for ${guardian.name} - tap call. Turn on " +
-                    "direct-call consent in setup so Iris can call each " +
-                    "guardian itself every 30s."
+                    "dialer opened for ${guardian.name} - call not placed yet, " +
+                    "tap call. Turn on direct-call consent in setup for " +
+                    "hands-free calling."
             store.addTimeline(incidentId, line)
             line
         } catch (e: Exception) {
@@ -554,6 +561,31 @@ object DispatchManager {
             )
             null
         }
+    }
+
+    /** Persist escalation snapshot so process death can resume honestly. */
+    fun persistEscalationSnapshot(
+        app: SafeNetApp, incidentId: String, nextGuardianIndex: Int,
+        lastGuardianId: String = "", lastAttemptState: String = "",
+        acknowledged: Boolean = false, stoodDown: Boolean = false
+    ) {
+        val store = app.localStore
+        val now = System.currentTimeMillis()
+        store.saveEscalationSnapshot(
+            com.vaishnav.safenet.domain.EscalationSnapshot(
+                incidentId = incidentId,
+                nextGuardianIndex = nextGuardianIndex,
+                nextEscalationAtMs = if (store.autoEscalationChainEnabled &&
+                    !acknowledged && !stoodDown && lastAttemptState.isNotBlank())
+                    now + GuardianEscalationLogic.ACK_WAIT_MS else 0L,
+                lastGuardianId = lastGuardianId,
+                lastAttemptAtMs = if (lastAttemptState.isBlank()) 0L else now,
+                lastAttemptState = lastAttemptState,
+                acknowledged = acknowledged,
+                stoodDown = stoodDown,
+                updatedAtMs = now
+            )
+        )
     }
 
     /** Mark a guardian's call as no-acknowledgement (chain moves on). */
@@ -573,6 +605,8 @@ object DispatchManager {
         val records = app.localStore.dispatchRecords(incidentId)
             .filter { guardianName.isBlank() || it.guardianName == guardianName }
         records.forEach { app.localStore.updateDispatchState(it.id, "acknowledged") }
+        persistEscalationSnapshot(
+            app, incidentId, nextGuardianIndex = -1, acknowledged = true)
         val who = guardianName.ifBlank { "A guardian" }
         app.localStore.addTimeline(
             incidentId,
@@ -591,6 +625,8 @@ object DispatchManager {
         app.localStore.dispatchRecords(incidentId)
             .filter { it.state != "acknowledged" }
             .forEach { app.localStore.updateDispatchState(it.id, "done") }
+        persistEscalationSnapshot(
+            app, incidentId, nextGuardianIndex = -1, stoodDown = true)
         app.localStore.addTimeline(incidentId, "Iris takeover stood down: $reason")
         auditEvent(app, incidentId, "dispatch_stood_down", "Iris takeover stood down: $reason")
     }
