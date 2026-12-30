@@ -3648,6 +3648,11 @@ private fun MoreScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Stop monitoring") }
+            Text(
+                com.vaishnav.safenet.domain.TriggerLogic.statusLine(
+                    app.localStore.takeoverIncidentId.isNotBlank(), false),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp))
             if (app.localStore.lastAutoTrigger.isNotBlank()) {
                 Text(
                     app.localStore.lastAutoTrigger,

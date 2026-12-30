@@ -135,6 +135,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
+    private var lastTakeoverStartMs = 0L
     private val heardRmsDb = mutableListOf<Float>()
     private var lastNotificationUpdateMs = 0L
 
@@ -608,6 +609,16 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
      * sequence. Idempotent while a takeover is already running.
      */
     private fun startTakeover(level: IncidentLevel, trigger: String, note: String) {
+        // Duplicate-trigger protection (2.2.0): tile/widget/gesture/voice
+        // repeats inside the window never create a second incident.
+        if (!com.vaishnav.safenet.domain.TriggerLogic.shouldStart(
+                takeoverActive, lastTakeoverStartMs,
+                System.currentTimeMillis())) {
+            store.lastAutoTrigger =
+                com.vaishnav.safenet.domain.TriggerLogic.statusLine(
+                    takeoverActive, acknowledged = false)
+            return
+        }
         if (takeoverActive) {
             val iid = store.takeoverIncidentId
             store.addTimeline(iid, note)
@@ -619,6 +630,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         incidentId = takeover.incident.id
         store.takeoverIncidentId = takeover.incident.id
         store.takeoverStartedAtMs = System.currentTimeMillis()
+        lastTakeoverStartMs = store.takeoverStartedAtMs
         store.pendingFallDeadlineMs = 0L
         takeoverCycle = 1
         ackAnnounced = false
@@ -1267,7 +1279,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         }
     }
 
-    /** Owner-voice gate: true if phrase may act. Other voice = ignored. */
+    /** Owner-voice confidence check: records match, never blocks SOS. */
     private fun speakerGateAllows(): Boolean {
         if (!store.voiceOwnerOnlyEnabled ||
             store.voiceProfileContour.isBlank()) return true
@@ -1280,15 +1292,17 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OWNER ->
                 "Owner voice matched ($pct%)"
             com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OTHER_VOICE ->
-                "Other voice ignored (match $pct% - not owner)"
+                "Voice differs from owner ($pct%) - still checking, tap/PIN always work"
             com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.UNCERTAIN ->
-                "Voice check uncertain - use tap/PIN or repeat phrase"
+                "Voice check uncertain - still checking, tap/PIN always work"
             else -> ""
         }
         VoiceStatusStore.setStatus(this, store.lastSpeakerCheck,
             listening = true, mode = listenMode.name)
-        return decision ==
-            com.vaishnav.safenet.domain.VoiceOwnerLogic.SpeakerDecision.OWNER
+        // 2.2.0: owner voice is confidence only, never an SOS lockout.
+        // Emergency voice (shouting/whisper/noise) may not match; the
+        // phrase still opens a check and tap/PIN always work.
+        return com.vaishnav.safenet.domain.TriggerLogic.voiceMayProceed(decision)
     }
 
     /** Returns true when the wake phrase fired (listening state changed). */

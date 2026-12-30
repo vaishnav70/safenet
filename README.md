@@ -5,6 +5,20 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.2.0 (versionCode 18) - QS tile, widget, trigger safety
+
+- Quick Settings SOS tile + home-screen SOS widget: one tap starts
+  Iris takeover without opening the app (add tile via QS edit;
+  widget via long-press home screen).
+- Duplicate-trigger protection: repeated triggers within 60s / during
+  an active incident do not create duplicate incidents or re-dispatch.
+- Owner voice is a confidence signal only - it never blocks SOS.
+  Non-owner/uncertain voice still opens a Guardian Call check;
+  tap/PIN always work.
+- WhatsApp prepared message is the primary path; accessibility
+  auto-send remains optional, explicit-consent only.
+- Clear incident status line (active / acknowledged / stood down).
+
 ## 2.1.0 (versionCode 17) - neutral notification, Journey-only listening
 
 - Ongoing notification is neutral: "SafeNet" / "SafeNet - Journey

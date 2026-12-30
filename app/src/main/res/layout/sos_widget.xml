@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:gravity="center" android:orientation="vertical"
+    android:background="#0B2E35" android:padding="12dp">
+    <Button android:id="@+id/sos_widget_button"
+        android:layout_width="match_parent" android:layout_height="64dp"
+        android:text="SafeNet SOS" android:textSize="20sp"
+        android:textColor="#FFFFFF" android:background="#C62828" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Tap for help" android:textColor="#FFFFFF" android:textSize="14sp" />
+</LinearLayout>

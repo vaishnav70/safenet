@@ -239,13 +239,13 @@ fun VoiceEnrollmentSection(app: SafeNetApp, onNotice: (String) -> Unit) {
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Owner-voice only", fontWeight = FontWeight.SemiBold)
-                    Text("Other voices saying the phrase are ignored.",
+                    Text("Owner-voice confidence", fontWeight = FontWeight.SemiBold)
+                    Text("Voice match is confidence only - it never blocks SOS. Tap/PIN always work.",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(ownerOnly, {
                     ownerOnly = it; app.localStore.voiceOwnerOnlyEnabled = it
-                    onNotice("Saved ✓ Owner-voice only " + if (it) "ON." else "OFF.")
+                    onNotice("Saved ✓ Owner-voice confidence " + if (it) "ON." else "OFF.")
                 })
             }
             if (enrolled) OutlinedButton(onClick = {
@@ -267,8 +267,8 @@ fun WhatsAppAutoSection(app: SafeNetApp, onNotice: (String) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp),
         shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(16.dp)) {
-            Text("WhatsApp auto-send alert", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("With this ON + SafeNet accessibility enabled, Iris opens " +
+            Text("WhatsApp alert (prepared message primary)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text(Primary path: Iris opens the prepared WhatsApp message for one-tap send. Optional: with this ON + accessibility enabled, Iris opens " +
                 "guardian 1 WhatsApp chat with alert+location and taps Send " +
                 "itself during takeover — like the SIM call. It only taps " +
                 "WhatsApp's Send button for your SafeNet alert; if WhatsApp " +
