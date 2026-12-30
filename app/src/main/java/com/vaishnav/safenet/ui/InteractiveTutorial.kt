@@ -268,7 +268,7 @@ fun WhatsAppAutoSection(app: SafeNetApp, onNotice: (String) -> Unit) {
         shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("WhatsApp alert (prepared message primary)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(Primary path: Iris opens the prepared WhatsApp message for one-tap send. Optional: with this ON + accessibility enabled, Iris opens " +
+            Text("Primary path: Iris opens the prepared WhatsApp message for one-tap send. Optional: with this ON + accessibility enabled, Iris opens " +
                 "guardian 1 WhatsApp chat with alert+location and taps Send " +
                 "itself during takeover — like the SIM call. It only taps " +
                 "WhatsApp's Send button for your SafeNet alert; if WhatsApp " +
