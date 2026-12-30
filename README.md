@@ -5,6 +5,24 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.4.0 (versionCode 20) - guardian escalation chain
+
+- **Why guardian 2 was never called:** takeover placed exactly one SIM
+  call (guardian 1) and then only repeated SMS/audit cycles.
+- **Fix:** guardian 1 call -> no acknowledgement in 30s -> Iris
+  automatically calls guardian 2 -> guardian 3 ... in priority order.
+  Acknowledgement or stand-down stops the chain; manual "No answer"
+  moves on immediately. Timeline + Home status show chain progress.
+  Reassurance now starts only after the whole chain was called.
+- **WhatsApp:** WhatsApp gives SafeNet no official API to send directly
+  to a registered user, so the cure is a prepared (pre-filled) message
+  per guardian in the chain (More toggle, on by default) - one tap on
+  Send in WhatsApp. Optional accessibility auto-send remains consent-only.
+- Honest limit: Android cannot reliably tell SafeNet whether a human
+  answered a SIM call, so the chain runs on acknowledgement, not on
+  guessed call state. Direct-call consent + CALL_PHONE permission make
+  each chain call hands-free; without them the dialer opens pre-filled.
+
 ## 2.3.0 (versionCode 19) - AI-team policy/safety changes (demo-safe)
 
 - Lock-screen notifications: `VISIBILITY_SECRET` + neutral public version

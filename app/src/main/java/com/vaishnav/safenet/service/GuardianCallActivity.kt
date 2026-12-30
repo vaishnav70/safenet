@@ -172,13 +172,25 @@ class GuardianCallActivity : Activity() {
         if (line != null) heardView.text = line
     }
 
-    /** WhatsApp fallback: open guardian 1 chat, alert + location pre-filled. */
+    /**
+     * WhatsApp prepared message: WhatsApp gives SafeNet no official API
+     * to send directly to a registered user, so each tap opens the next
+     * guardian in the chain with the alert + location pre-filled; one
+     * tap on Send inside WhatsApp sends it.
+     */
     private fun openWhatsAppGuardian() {
-        val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
-        if (guardian == null) {
+        val guardians = store.guardians().sortedBy { it.priority }
+        if (guardians.isEmpty()) {
             heardView.text = "No guardian in your circle yet."
             return
         }
+        val iid = store.takeoverIncidentId
+        val opened = if (iid.isBlank()) emptySet() else store.dispatchRecords(iid)
+            .filter { it.channel == "whatsapp" && it.state == "whatsapp_opened" }
+            .map { it.guardianId }.toSet()
+        val index = guardians.indexOfFirst { it.id !in opened }
+            .let { if (it >= 0) it else 0 }
+        val guardian = guardians[index]
         val fix = store.lastFix()
         val loc = if (fix != null)
             "My location: https://maps.google.com/?q=${fix.lat},${fix.lng}"
@@ -189,6 +201,18 @@ class GuardianCallActivity : Activity() {
         )
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            if (iid.isNotBlank()) {
+                store.dispatchRecords(iid)
+                    .firstOrNull { it.guardianId == guardian.id && it.channel == "whatsapp" }
+                    ?.let { store.updateDispatchState(it.id, "whatsapp_opened") }
+                store.addTimeline(iid,
+                    "WhatsApp prepared message opened for guardian " +
+                        "${index + 1}/${guardians.size} (${guardian.name}) - " +
+                        "tap Send in WhatsApp to send it.")
+            }
+            heardView.text = "WhatsApp opened for ${guardian.name} " +
+                "(${index + 1}/${guardians.size}) - tap Send there. " +
+                "Tap again here for the next guardian."
         } catch (e: Exception) {
             heardView.text = "WhatsApp could not be opened on this phone."
         }
@@ -278,19 +302,23 @@ class GuardianCallActivity : Activity() {
         root.addView(helpButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         root.addView(call112Button, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         val whatsappButton = Button(this).apply {
-            text = "WhatsApp guardian (alert + location)"
+            text = "WhatsApp next guardian (prepared message)"
             textSize = 17f
             minHeight = dp(60)
             setOnClickListener { openWhatsAppGuardian() }
         }
         root.addView(whatsappButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
         val callGuardianButton = Button(this).apply {
-            text = "Call guardian 1 now"
+            text = "Call next guardian now"
             textSize = 17f
             minHeight = dp(60)
             setOnClickListener {
-                store.lastDirectCallIncidentId = ""
-                maybePlaceGuardianCall()
+                val iid = store.takeoverIncidentId
+                if (iid.isNotBlank()) {
+                    val line = DispatchManager.placeNextGuardianCall(
+                        application as SafeNetApp, iid)
+                    if (line != null) heardView.text = line
+                }
             }
         }
         root.addView(callGuardianButton, LinearLayout.LayoutParams(lp).apply { topMargin = dp(14) })
@@ -325,8 +353,9 @@ class GuardianCallActivity : Activity() {
             Mode.TAKEOVER -> {
                 titleView.text = "Iris is handling"
                 promptView.text =
-                    "Your location is sending and your guardians are being " +
-                        "contacted in priority order.\n" +
+                    "Your location is sending. Iris calls guardian 1, " +
+                        "then guardian 2, then 3 - every 30s until one " +
+                        "acknowledges.\n" +
                         "Say \"I am safe\" to stand down."
                 safeButton.text = "I am safe — stand down"
                 helpButton.text = "Need help — contact again"

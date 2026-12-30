@@ -268,12 +268,14 @@ fun VoiceEnrollmentSection(app: SafeNetApp, onNotice: (String) -> Unit) {
 fun WhatsAppAutoSection(app: SafeNetApp, onNotice: (String) -> Unit) {
     val context = LocalContext.current
     var consent by remember { mutableStateOf(app.localStore.whatsappAutoSendConsent) }
+    var preparedChain by remember {
+        mutableStateOf(app.localStore.whatsappPreparedChainEnabled) }
     val accessibilityOn = SafeNetAccessibilityService.isEnabled(context)
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp),
         shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("WhatsApp alert (prepared message primary)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("Primary path: Iris opens the prepared WhatsApp message for one-tap send. Optional: with this ON + accessibility enabled, Iris opens " +
+            Text("Why not direct? WhatsApp gives SafeNet no official API to send a message directly to a registered user, so a prepared (pre-filled) message + one tap on Send in WhatsApp is the reliable cure. Primary path: Iris prepares that message for each guardian in the chain. Optional: with auto-send ON + accessibility enabled, Iris opens " +
                 "guardian 1 WhatsApp chat with alert+location and taps Send " +
                 "itself during takeover — like the SIM call. It only taps " +
                 "WhatsApp's Send button for your SafeNet alert; if WhatsApp " +
@@ -291,6 +293,19 @@ fun WhatsAppAutoSection(app: SafeNetApp, onNotice: (String) -> Unit) {
                 Switch(consent, {
                     consent = it; app.localStore.whatsappAutoSendConsent = it
                     onNotice("Saved ✓ WhatsApp auto-send " + if (it) "ON." else "OFF.")
+                })
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Prepared WhatsApp for every guardian", fontWeight = FontWeight.SemiBold)
+                    Text("On: guardian 1, 2, 3... each gets a prepared message in the escalation chain. Off: guardian 1 only.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(preparedChain, {
+                    preparedChain = it
+                    app.localStore.whatsappPreparedChainEnabled = it
+                    onNotice("Saved \u2713 WhatsApp prepared chain " +
+                        if (it) "ON - every guardian." else "OFF - guardian 1 only.")
                 })
             }
             if (!accessibilityOn) OutlinedButton(onClick = {

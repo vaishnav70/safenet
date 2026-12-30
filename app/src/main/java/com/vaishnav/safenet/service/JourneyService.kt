@@ -742,20 +742,80 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     }
                 }
 
-                // Automated Iris reassurance (1.9.0): guardian call placed
-                // + 25s no ack/stand-down -> Iris self-starts reassurance
-                // call screen. No user command. Discreet silent preserved.
-                val callAt = records.firstOrNull {
-                    it.state == "call_placed" || it.state == "dial_opened"
-                }?.updatedAtMs ?: 0L
-                if (com.vaishnav.safenet.domain.ReassuranceLogic.isDue(
-                        callAt, System.currentTimeMillis(), acknowledged,
-                        stoodDown = false,
-                        alreadyShown = store.reassuranceShownIncidentId == incidentId)) {
+                // Guardian escalation chain (2.4.0): guardian 1 call ->
+                // no acknowledgement in 30s -> auto call guardian 2 ->
+                // guardian 3 ... Ack/stand-down stops it. Reassurance
+                // only after the whole chain had its chance.
+                val sequence = GuardianContactLogic.buildSequence(
+                    store.guardians().map {
+                        com.vaishnav.safenet.domain.GuardianContact(
+                            it.id, it.name, it.phone, it.priority)
+                    })
+                val attempts = store.dispatchRecords(incidentId)
+                    .filter {
+                        it.channel == "dial" &&
+                            com.vaishnav.safenet.domain.GuardianEscalationLogic
+                                .isAttemptState(it.state)
+                    }
+                    .map {
+                        com.vaishnav.safenet.domain.GuardianEscalationLogic
+                            .Attempt(it.guardianId, it.updatedAtMs, it.state)
+                    }
+                val chain = com.vaishnav.safenet.domain.GuardianEscalationLogic.decide(
+                    sequence.map { it.guardianId }, attempts,
+                    acknowledged, stoodDown = false,
+                    nowMs = System.currentTimeMillis())
+                if (chain.action ==
+                    com.vaishnav.safenet.domain.GuardianEscalationLogic.Action.CALL_NEXT &&
+                    chain.guardianIndex in sequence.indices
+                ) {
+                    val nextGuardian = sequence[chain.guardianIndex]
+                    if (chain.guardianIndex > 0) {
+                        val prev = sequence[chain.guardianIndex - 1]
+                        DispatchManager.markGuardianNoAck(app, incidentId, prev.guardianId)
+                        store.addTimeline(incidentId,
+                            com.vaishnav.safenet.domain.GuardianEscalationLogic
+                                .timelineNoAck(chain.guardianIndex - 1, prev.name,
+                                    chain.guardianIndex, nextGuardian.name))
+                        scope.launch {
+                            DispatchManager.auditEvent(app, incidentId,
+                                "guardian_chain_next",
+                                "Guardian ${chain.guardianIndex} (${prev.name}) " +
+                                    "no acknowledgement in 30s; calling guardian " +
+                                    "${chain.guardianIndex + 1} (${nextGuardian.name}).")
+                        }
+                    }
+                    val line = DispatchManager.placeGuardianCallAt(
+                        app, incidentId, chain.guardianIndex)
+                    store.lastAutoTrigger = line ?:
+                        com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
+                            sequence.map { it.name }, attempts,
+                            acknowledged, false, System.currentTimeMillis())
+                    mainHandler.post { refreshNotification() }
+                } else if (!acknowledged && sequence.isNotEmpty()) {
+                    store.lastAutoTrigger =
+                        com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
+                            sequence.map { it.name }, attempts,
+                            acknowledged, false, System.currentTimeMillis())
+                }
+
+                if (com.vaishnav.safenet.domain.GuardianEscalationLogic.reassuranceDue(
+                        sequence.map { it.guardianId }, attempts,
+                        acknowledged, stoodDown = false,
+                        alreadyShown = store.reassuranceShownIncidentId == incidentId,
+                        nowMs = System.currentTimeMillis(),
+                        takeoverStartedAtMs = store.takeoverStartedAtMs)) {
                     store.reassuranceShownIncidentId = incidentId
                     store.addTimeline(incidentId,
-                        "Guardian did not acknowledge in 25s. Iris auto-" +
-                            "started reassurance call (silent/discreet).")
+                        "Guardian chain complete: every guardian was called " +
+                            "and none acknowledged. Iris auto-started " +
+                            "reassurance call (silent/discreet). Call 112 if you can.")
+                    scope.launch {
+                        DispatchManager.auditEvent(app, incidentId,
+                            "guardian_chain_complete",
+                            "All guardians called, none acknowledged; " +
+                                "reassurance started.")
+                    }
                     mainHandler.post {
                         try {
                             startActivity(
@@ -1711,7 +1771,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         private const val ALERT_NOTIF_ID = 1002
         private const val CHANNEL_MONITORING = "safenet_monitoring"
         private const val CHANNEL_ALERTS = "safenet_alerts"
-        private const val TAKEOVER_POLL_MS = 10_000L
+        private const val TAKEOVER_POLL_MS = 5_000L
         private const val LOCATION_TIMELINE_INTERVAL_MS = 60_000L
         private const val REDISPATCH_INTERVAL_MS = 120_000L
         private const val MAX_DISPATCH_CYCLES = 5

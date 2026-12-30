@@ -11,6 +11,7 @@ import com.vaishnav.safenet.domain.DispatchLogic
 import com.vaishnav.safenet.domain.DispatchState
 import com.vaishnav.safenet.domain.GuardianContact
 import com.vaishnav.safenet.domain.GuardianContactLogic
+import com.vaishnav.safenet.domain.GuardianEscalationLogic
 import com.vaishnav.safenet.domain.IncidentLogic
 import com.vaishnav.safenet.domain.CallMode
 import com.vaishnav.safenet.domain.SmsMode
@@ -90,6 +91,10 @@ object DispatchManager {
         "whatsapp_ready" -> "WhatsApp alert ready - one tap to send/call in WhatsApp"
         "whatsapp_sent" -> "WhatsApp alert sent (auto-send consent on)"
         "whatsapp_auto_pending" -> "WhatsApp opening - Iris will tap Send (consent on)"
+        "no_ack_30s" -> "No acknowledgement in 30s - Iris moved to next guardian"
+        "whatsapp_prepared" -> "WhatsApp message prepared - one tap to send (not sent yet)"
+        "whatsapp_opened" -> "WhatsApp chat opened with prepared message"
+        "whatsapp_skipped" -> "WhatsApp prepared only for guardian 1 (chain option off)"
         else -> DispatchState.entries.firstOrNull { stateName(it) == state }?.label ?: state
     }
 
@@ -370,7 +375,12 @@ object DispatchManager {
             // auto-call on WhatsApp, so Iris prepares the wa.me chat with
             // the alert + location pre-filled; one tap sends / calls.
             val waRecord = records.firstOrNull { it.channel == "whatsapp" }
-            if (waRecord != null && waRecord.state == "queued") {
+            val waInChain = index in GuardianEscalationLogic
+                .whatsappPreparedIndices(sequence.size, store.whatsappPreparedChainEnabled)
+            if (waRecord != null && waRecord.state == "queued" && !waInChain) {
+                store.updateDispatchState(waRecord.id, "whatsapp_skipped")
+            }
+            if (waRecord != null && waRecord.state == "queued" && waInChain) {
                 // WhatsApp auto-send (1.9.0): consent + accessibility on ->
                 // open guardian 1 chat prefilled; accessibility taps Send
                 // once. Else honest prefilled manual fallback.
@@ -397,7 +407,7 @@ object DispatchManager {
                         store.updateDispatchState(waRecord.id, "whatsapp_ready")
                     }
                 } else {
-                    store.updateDispatchState(waRecord.id, "whatsapp_ready")
+                    store.updateDispatchState(waRecord.id, "whatsapp_prepared")
                 }
                 store.enqueue(
                     "whatsapp_intent",
@@ -410,8 +420,10 @@ object DispatchManager {
                 )
                 if (cycle == 1) store.addTimeline(
                     incident.id,
-                    "Guardian $n (${guardian.name}): WhatsApp alert ready with " +
-                        "location - one tap to send or call in WhatsApp."
+                    "Guardian $n (${guardian.name}): WhatsApp message prepared " +
+                        "with location for every guardian in the chain - " +
+                        "WhatsApp does not let SafeNet send it directly, " +
+                        "one tap in WhatsApp sends it."
                 )
             }
 
@@ -455,17 +467,54 @@ object DispatchManager {
     }
 
     /**
-     * Iris take-control call to guardian 1 (priority order). With
-     * CALL_PHONE permission + direct-call consent, places the call itself
-     * (ACTION_CALL); otherwise opens the dialer pre-filled (ACTION_DIAL).
-     * Idempotent per incident. Returns a short status line, or null when
-     * there is no guardian / the call was already placed for this incident.
+     * Iris take-control call to guardian 1 (priority order). Kept for the
+     * takeover screen; the escalation chain uses [placeGuardianCallAt].
      */
-    fun placeGuardianCall(app: SafeNetApp, incidentId: String): String? {
+    fun placeGuardianCall(app: SafeNetApp, incidentId: String): String? =
+        placeGuardianCallAt(app, incidentId, guardianIndex = 0)
+
+    /** Call the next guardian in the chain who has not been called yet. */
+    fun placeNextGuardianCall(app: SafeNetApp, incidentId: String): String? {
         val store = app.localStore
-        if (store.lastDirectCallIncidentId == incidentId) return null
-        val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
-            ?: return null
+        val sequence = GuardianContactLogic.buildSequence(
+            store.guardians().map { GuardianContact(it.id, it.name, it.phone, it.priority) })
+        val attempted = store.dispatchRecords(incidentId)
+            .filter { it.channel == "dial" && GuardianEscalationLogic.isAttemptState(it.state) }
+            .map { it.guardianId }.toSet()
+        val next = sequence.indexOfFirst { it.guardianId !in attempted }
+        return placeGuardianCallAt(app, incidentId, if (next >= 0) next else 0, force = next < 0)
+    }
+
+    /**
+     * Place/open the SIM call to the guardian at [guardianIndex] in the
+     * priority sequence. With CALL_PHONE permission + direct-call consent
+     * Iris places the call itself (ACTION_CALL); otherwise it opens the
+     * dialer pre-filled (ACTION_DIAL) and the chain still advances after
+     * 30s with no acknowledgement. Idempotent per guardian per incident
+     * unless [force] (manual "call now" button).
+     */
+    fun placeGuardianCallAt(
+        app: SafeNetApp,
+        incidentId: String,
+        guardianIndex: Int,
+        force: Boolean = false
+    ): String? {
+        val store = app.localStore
+        val incident = store.incidentById(incidentId)
+        if (incident != null && store.dispatchRecords(incidentId).isEmpty()) {
+            createPlan(app, incident)
+        }
+        val sequence = GuardianContactLogic.buildSequence(
+            store.guardians().map { GuardianContact(it.id, it.name, it.phone, it.priority) })
+        val guardian = sequence.getOrNull(guardianIndex) ?: return null
+        val dialRecord = store.dispatchRecords(incidentId)
+            .firstOrNull { it.guardianId == guardian.guardianId && it.channel == "dial" }
+        if (!force && dialRecord != null &&
+            GuardianEscalationLogic.isAttemptState(dialRecord.state)
+        ) return null
+        if (!force && guardianIndex == 0 &&
+            store.lastDirectCallIncidentId == incidentId && dialRecord == null
+        ) return null
         val mode = TakeControlLogic.callMode(
             callPermissionGranted = ContextCompat.checkSelfPermission(
                 app, Manifest.permission.CALL_PHONE
@@ -481,26 +530,38 @@ object DispatchManager {
             app.startActivity(intent)
             store.lastDirectCallIncidentId = incidentId
             val state = if (mode == CallMode.DIRECT_CALL) "call_placed" else "dial_opened"
-            store.dispatchRecords(incidentId)
-                .firstOrNull { it.guardianId == guardian.id && it.channel == "dial" }
-                ?.let { store.updateDispatchState(it.id, state) }
+            dialRecord?.let { store.updateDispatchState(it.id, state) }
             val line = if (mode == CallMode.DIRECT_CALL)
-                "Iris is calling ${guardian.name} now."
+                "Guardian escalation ${guardianIndex + 1}/${sequence.size}: " +
+                    "Iris is calling ${guardian.name} now. No acknowledgement " +
+                    "in 30s = Iris calls the next guardian."
             else
-                "Dialer opened for ${guardian.name} - tap call. " +
-                    "Turn on direct-call consent in setup for hands-free calling."
+                "Guardian escalation ${guardianIndex + 1}/${sequence.size}: " +
+                    "dialer opened for ${guardian.name} - tap call. Turn on " +
+                    "direct-call consent in setup so Iris can call each " +
+                    "guardian itself every 30s."
             store.addTimeline(incidentId, line)
             line
         } catch (e: Exception) {
-            // Background-activity restrictions / no dialer: the takeover
-            // screen button and SMS/WhatsApp steps still work.
+            // Background-activity restrictions / no dialer: mark the
+            // attempt so the chain still moves to the next guardian.
+            dialRecord?.let { store.updateDispatchState(it.id, "no_ack_30s") }
             store.addTimeline(
                 incidentId,
                 "Could not open the call to ${guardian.name} automatically; " +
-                    "use the call button on the Iris screen."
+                    "Iris will move to the next guardian. Use the call " +
+                    "button on the Iris screen."
             )
             null
         }
+    }
+
+    /** Mark a guardian's call as no-acknowledgement (chain moves on). */
+    fun markGuardianNoAck(app: SafeNetApp, incidentId: String, guardianId: String) {
+        app.localStore.dispatchRecords(incidentId)
+            .firstOrNull { it.guardianId == guardianId && it.channel == "dial" }
+            ?.takeIf { it.state == "call_placed" || it.state == "dial_opened" }
+            ?.let { app.localStore.updateDispatchState(it.id, "no_ack_30s") }
     }
 
     /**

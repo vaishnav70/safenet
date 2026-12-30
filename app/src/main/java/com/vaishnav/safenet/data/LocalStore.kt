@@ -104,6 +104,15 @@ class LocalStore(context: Context) {
     var whatsappAutoSendIncidentId: String
         get() = safeString("whatsapp_auto_send_incident") ?: ""
         set(v) = prefs.edit().putString("whatsapp_auto_send_incident", v).apply()
+    /**
+     * 2.4.0: prepare a WhatsApp alert message for EVERY guardian in the
+     * escalation chain (on by default). Prepared = pre-filled wa.me chat
+     * ready for one tap; WhatsApp has no official API for SafeNet to send
+     * it directly to a registered user. Off = guardian 1 only.
+     */
+    var whatsappPreparedChainEnabled: Boolean
+        get() = safeBoolean("whatsapp_prepared_chain", true)
+        set(v) { prefs.edit().putBoolean("whatsapp_prepared_chain", v).commit() }
     /** Incident for which auto-reassurance already showed. */
     var reassuranceShownIncidentId: String
         get() = safeString("reassurance_shown_incident") ?: ""

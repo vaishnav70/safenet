@@ -1428,6 +1428,19 @@ private fun HomeScreen(
                             "$acked acknowledged",
                         if (acked > 0) Mint else Amber
                     )
+                    val chainAttempts = takeoverDispatch
+                        .filter { it.channel == "dial" &&
+                            com.vaishnav.safenet.domain.GuardianEscalationLogic
+                                .isAttemptState(it.state) }
+                        .map { com.vaishnav.safenet.domain.GuardianEscalationLogic
+                            .Attempt(it.guardianId, it.updatedAtMs, it.state) }
+                    TimelineRow(
+                        "Guardian escalation chain",
+                        com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
+                            guardians.map { it.name }, chainAttempts,
+                            acked > 0, false, System.currentTimeMillis()),
+                        if (acked > 0) Mint else Amber
+                    )
                 }
             }
         }
@@ -1792,13 +1805,16 @@ private fun HomeScreen(
                     }
                 }
                 Text(
-                    "Iris auto-call is queued but the telephony provider is not " +
-                        "connected yet — no automatic call has been placed. Use the " +
-                        "fallback buttons below; 'No answer' moves Iris to the next guardian.",
+                    "Guardian chain: Iris calls guardian 1; no acknowledgement " +
+                        "in 30s and Iris automatically calls guardian 2, then 3. " +
+                        "Acknowledgement or stand-down stops the chain. " +
+                        "'No answer' below moves to the next guardian immediately. " +
+                        "Cloud auto-call stays provider_pending until a telephony " +
+                        "provider is connected.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 6.dp)
                 )
-                Text("Alert your guardians now (opens SMS/WhatsApp with your location):")
+                Text("Alert your guardians now (WhatsApp = prepared message, one tap to send; WhatsApp does not let SafeNet send directly):")
                 guardians.take(5).forEach { g ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -2301,7 +2317,7 @@ private fun PermissionsSetupSection(
         }
         ChecklistRow(
             done = directCallOn && directCallPerm,
-            title = "Iris direct call to guardian 1",
+            title = "Iris direct call guardian chain (1 -> 2 -> 3)",
             subtitle = when {
                 directCallOn && directCallPerm ->
                     "On — in a takeover Iris calls guardian 1 itself, hands-free."

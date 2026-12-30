@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.3.0: neutral secret lock-screen notifications, FLAG_SECURE sensitive screens, stale-location age labels, guardian consent checkbox, clear voice consent, emergency disclaimer + Call 112 on Home, in-app privacy summary, Delete all data, practice-mode no-send banner, factual reassurance status, visible map attribution, WhatsApp prepared-message primary with auto-send warning. Same signing key - installs over old app.",
-  "versionCode": 19,
-  "versionName": "2.3.0"
+  "changelog": "SafeNet 2.4.0: guardian escalation chain - guardian 1 call, no acknowledgement in 30s auto-calls guardian 2, then 3; ack/stand-down stops chain; reassurance after whole chain; WhatsApp prepared message for every guardian in chain (option in More). Same signing key - installs over old app.",
+  "versionCode": 20,
+  "versionName": "2.4.0"
 }
