@@ -91,6 +91,8 @@ class GuardianCallActivity : Activity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 2.3.0: lock-screen check/reassurance cannot be captured.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         mode = modeFromIntent(intent)
         if (mode == Mode.GUARDIAN_CALL) {
@@ -338,9 +340,19 @@ class GuardianCallActivity : Activity() {
         val guardian = store.guardians().sortedBy { it.priority }.firstOrNull()
         val name = guardian?.name?.ifBlank { "Guardian" } ?: "Guardian"
         titleView.text = "Incoming call"
+        val incidentId = store.takeoverIncidentId
+        val dispatch = if (incidentId.isBlank()) emptyList()
+            else store.dispatchRecords(incidentId)
+        val factual = com.vaishnav.safenet.domain.SafetyPolicyLogic
+            .reassuranceStatus(
+                acknowledgedCount = dispatch.count { it.state == "acknowledged" },
+                dispatchStepCount = dispatch.size,
+                guardianCallPlaced = dispatch.any {
+                    it.state == "call_placed" || it.state == "dial_opened"
+                })
         promptView.text = "$name\n\n" +
             com.vaishnav.safenet.domain.DiscreetLogic.REASSURANCE_TEXT +
-            "\n\nIris is with you. Location is sending to your circle."
+            "\n\n$factual"
         heardView.text = if (store.reassuranceVoiceEnabled && !store.discreetMode)
             "Reassurance voice on." else "Silent reassurance (no loud voice)."
         safeButton.text = "Answer · I am safe"

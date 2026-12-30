@@ -355,6 +355,16 @@ class LocalStore(context: Context) {
         } catch (e: Exception) { null }
     }
 
+    /**
+     * 2.3.0 Delete all data: erase every SafeNet record on this phone
+     * (guardians, journey, incidents, dispatch, trail, last fix, zones,
+     * evidence notes, queue, voice profile, consents, settings).
+     * Returns true only if the wipe committed to disk.
+     */
+    fun deleteAllData(): Boolean = try {
+        prefs.edit().clear().commit()
+    } catch (e: Exception) { false }
+
     private fun safeBoolean(key: String, default: Boolean = false): Boolean =
         try { prefs.getBoolean(key, default) } catch (e: Exception) { default }
     private fun safeString(key: String): String? =

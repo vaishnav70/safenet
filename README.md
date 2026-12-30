@@ -5,6 +5,29 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.3.0 (versionCode 19) - AI-team policy/safety changes (demo-safe)
+
+- Lock-screen notifications: `VISIBILITY_SECRET` + neutral public version
+  ("SafeNet / Open SafeNet") on monitoring, fall, Guardian Call and
+  takeover notifications — no incident details on the lock screen.
+- `FLAG_SECURE` on MainActivity + GuardianCallActivity: sensitive
+  screens cannot be screenshotted/recorded or previewed in Recents.
+- Location honesty: every fix shows its age; fixes 5+ min old are
+  marked "STALE — not live" (Home + full map).
+- Guardian add requires consent checkbox (guardian agreed to emergency
+  contact/location). Clear voice-consent text in More.
+- Emergency disclaimer + Call 112 card on Home; disclaimer also in
+  More privacy summary and footer. SafeNet never guarantees delivery.
+- In-app Privacy summary (location/mic/notifications/screenshots/
+  guardians/WhatsApp/data) and Delete all data (confirm dialog, stops
+  monitoring, wipes phone data, signs out).
+- Practice guarantee banner in tutorial + Test Center: nothing is sent.
+- Reassurance shows factual status only (acknowledged / call placed /
+  queued-not-confirmed), never "help is coming".
+- Map attribution always visible: © OpenStreetMap contributors ·
+  OpenFreeMap · MapLibre. WhatsApp prepared message stays primary;
+  optional accessibility auto-send carries an explicit warning.
+
 ## 2.2.0 (versionCode 18) - QS tile, widget, trigger safety
 
 - Quick Settings SOS tile + home-screen SOS widget: one tap starts

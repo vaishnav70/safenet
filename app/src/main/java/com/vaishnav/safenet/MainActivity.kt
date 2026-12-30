@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.WindowManager
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -78,6 +79,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -147,6 +149,7 @@ import com.vaishnav.safenet.domain.SafetyScoreInput
 import com.vaishnav.safenet.domain.SafetyScoreLogic
 import com.vaishnav.safenet.domain.AppVersion
 import com.vaishnav.safenet.domain.IncidentLogic
+import com.vaishnav.safenet.domain.SafetyPolicyLogic
 import com.vaishnav.safenet.domain.TripleTapDetector
 import com.vaishnav.safenet.domain.UpdateInfo
 import com.vaishnav.safenet.domain.VoiceAnswer
@@ -183,6 +186,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 2.3.0: sensitive screens cannot be screenshotted/recorded or
+        // previewed in Recents (guardians, location, incidents).
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         handleIntent(intent)
         val app = application as SafeNetApp
         setContent {
@@ -1164,9 +1170,11 @@ private fun HomeScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "%.5f, %.5f  (±%.0f m) · updated %s".format(
+                                "%.5f, %.5f  (±%.0f m) · %s · %s".format(
                                     fix!!.lat, fix!!.lng,
-                                    fix!!.accuracyMeters, fmtTime(fix!!.atMs)
+                                    fix!!.accuracyMeters, fmtTime(fix!!.atMs),
+                                    SafetyPolicyLogic.locationFreshnessLabel(
+                                        fix!!.atMs, System.currentTimeMillis())
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = mutedColor()
@@ -1322,6 +1330,19 @@ private fun HomeScreen(
             }
         }
 
+        SectionCard("Emergency note", accent = Danger) {
+            Text(SafetyPolicyLogic.EMERGENCY_DISCLAIMER,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { dial(context, "112") },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Danger)) {
+                Icon(Icons.Filled.Call, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Call 112 — Emergency", fontWeight = FontWeight.Bold)
+            }
+        }
+
         IrisAgentCard(
             app = app,
             fix = fix,
@@ -1419,12 +1440,13 @@ private fun HomeScreen(
                     Column(Modifier.weight(1f)) {
                         Text("%.5f, %.5f  (±%.0f m)".format(
                             fix!!.lat, fix!!.lng, fix!!.accuracyMeters))
-                        val ageMin = ((nowMs - fix!!.atMs) / 60_000L).coerceAtLeast(0L)
+                        val stale = SafetyPolicyLogic.isStaleLocation(fix!!.atMs, nowMs)
                         Text(
-                            if (ageMin >= 5) "⚠ Stale location · updated ${fmtTime(fix!!.atMs)} ($ageMin min ago) — refreshing…"
-                            else "Updated ${fmtTime(fix!!.atMs)}",
+                            SafetyPolicyLogic.locationFreshnessLabel(fix!!.atMs, nowMs) +
+                                " · updated ${fmtTime(fix!!.atMs)}" +
+                                if (stale) " — refreshing…" else "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (ageMin >= 5) Danger else mutedColor()
+                            color = if (stale) Danger else mutedColor()
                         )
                     }
                     TextButton(onClick = {
@@ -2509,6 +2531,11 @@ private fun TestCenterSection(app: SafeNetApp, themeMode: String) {
     }
     SectionCard("Test Center · practical demo checks") {
         Text(
+            SafetyPolicyLogic.PRACTICE_BANNER,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold, color = accentColor()
+        )
+        Text(
             "Safe checks for showing SafeNet practically. Tests here never " +
                 "send a real alert.",
             style = MaterialTheme.typography.bodySmall, color = mutedColor()
@@ -2994,6 +3021,7 @@ private fun GuardiansScreen(app: SafeNetApp, session: Session) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var relation by remember { mutableStateOf("") }
+    var guardianConsent by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -3018,11 +3046,23 @@ private fun GuardiansScreen(app: SafeNetApp, session: Session) {
                 label = { Text("Relation (Mother, Friend…)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(guardianConsent, { guardianConsent = it })
+                Text(SafetyPolicyLogic.GUARDIAN_CONSENT_TEXT,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
                     if (name.isBlank()) { error = "Enter guardian name."; return@Button }
                     if (!IncidentLogic.isValidIndianMobile(phone)) {
                         error = "Enter a valid 10-digit Indian mobile number."; return@Button
+                    }
+                    if (!SafetyPolicyLogic.canAddGuardian(
+                            name, true, guardianConsent)) {
+                        error = "Please confirm this guardian agreed to be added."
+                        return@Button
                     }
                     error = null
                     val g = Guardian(
@@ -3031,7 +3071,7 @@ private fun GuardiansScreen(app: SafeNetApp, session: Session) {
                         relation.ifBlank { "Guardian" }, guardians.size + 1, "invited")
                     app.localStore.saveGuardian(g)
                     guardians.clear(); guardians.addAll(app.localStore.guardians())
-                    name = ""; phone = ""; relation = ""
+                    name = ""; phone = ""; relation = ""; guardianConsent = false
                     notice = if (app.localStore.guardians().any { it.id == g.id })
                         "Saved ✓ ${g.name} added to your circle on this phone."
                     else "Could not save guardian — please try again."
@@ -3555,7 +3595,7 @@ private fun MoreScreen(
                 Spacer(Modifier.size(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Voice trigger consent", fontWeight = FontWeight.SemiBold)
-                    Text("Allow SafeNet to listen for your trigger phrase during Safe Journey (or always, if you enable it below).",
+                    Text(SafetyPolicyLogic.VOICE_CONSENT_TEXT,
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(voiceConsent, {
@@ -3927,13 +3967,63 @@ private fun MoreScreen(
             }) { Text("Check for updates") }
         }
 
+        SectionCard("Privacy summary") {
+            SafetyPolicyLogic.PRIVACY_SUMMARY.forEach { line ->
+                Text("• $line", style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 3.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(SafetyPolicyLogic.EMERGENCY_DISCLAIMER,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold)
+        }
+
+        var confirmDeleteAll by remember { mutableStateOf(false) }
+        if (confirmDeleteAll) {
+            AlertDialog(
+                onDismissRequest = { confirmDeleteAll = false },
+                title = { Text("Delete all SafeNet data?") },
+                text = { Text("This permanently erases guardians, journeys, " +
+                    "incidents, location, voice profile, notes and settings " +
+                    "from this phone, stops monitoring and signs you out. " +
+                    "This cannot be undone.") },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmDeleteAll = false
+                        JourneyService.stop(context)
+                        val wiped = app.localStore.deleteAllData()
+                        app.sessionStore.clear()
+                        notice = if (wiped) "All SafeNet data deleted from this phone."
+                            else "Delete failed — please try again."
+                        onSignOut()
+                    }, colors = ButtonDefaults.buttonColors(
+                        containerColor = Danger)) { Text("Delete all data") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteAll = false }) {
+                        Text("Cancel") }
+                }
+            )
+        }
+        SectionCard("Delete all data", accent = Danger) {
+            Text("Erase everything SafeNet stored on this phone and sign out.",
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { confirmDeleteAll = true },
+                modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                Icon(Icons.Filled.Delete, contentDescription = null, tint = Danger)
+                Spacer(Modifier.width(8.dp))
+                Text("Delete all data", color = Danger, fontWeight = FontWeight.Bold)
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Sign out")
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "SafeNet v${AppVersion.VERSION_NAME} · Your voice. Your safety. Help on the way.\nSafeNet supports you and your circle; it does not replace 112 or police help.",
+            "SafeNet v${AppVersion.VERSION_NAME} · Your voice. Your safety. Help on the way.\n" + SafetyPolicyLogic.EMERGENCY_DISCLAIMER,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth()

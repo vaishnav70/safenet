@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.2.0: Quick Settings SOS tile + home-screen SOS widget, duplicate-trigger protection, owner voice is confidence only (never blocks SOS; tap/PIN always work), WhatsApp prepared message primary with auto-send optional consent, clear incident status. Same signing key - installs over old app.",
-  "versionCode": 18,
-  "versionName": "2.2.0"
+  "changelog": "SafeNet 2.3.0: neutral secret lock-screen notifications, FLAG_SECURE sensitive screens, stale-location age labels, guardian consent checkbox, clear voice consent, emergency disclaimer + Call 112 on Home, in-app privacy summary, Delete all data, practice-mode no-send banner, factual reassurance status, visible map attribution, WhatsApp prepared-message primary with auto-send warning. Same signing key - installs over old app.",
+  "versionCode": 19,
+  "versionName": "2.3.0"
 }

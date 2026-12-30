@@ -283,6 +283,10 @@ fun SafeNetMap(
                     LatLng(fix.lat, fix.lng), TileLogic.DEFAULT_MAP_ZOOM.toDouble()))
             }
         }
+        Text(com.vaishnav.safenet.domain.SafetyPolicyLogic.MAP_ATTRIBUTION,
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.85f))
+                .padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = Color(0xFF333333))
         Text("Zoom $zoomLabel", modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
             .clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.85f))
             .padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = Color(0xFF333333))
@@ -478,7 +482,7 @@ fun SafeNetMapCanvas(
             label("N ↑", Offset(size.width - 34f, size.height - 30f), MapDarkTeal, true)
         }
         Text(
-            "© OpenStreetMap contributors · OpenFreeMap",
+            com.vaishnav.safenet.domain.SafetyPolicyLogic.MAP_ATTRIBUTION,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .background(Color.White.copy(alpha = 0.85f))

@@ -49,6 +49,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.vaishnav.safenet.SafeNetApp
 import com.vaishnav.safenet.domain.DiscreetLogic
+import com.vaishnav.safenet.domain.SafetyPolicyLogic
 import com.vaishnav.safenet.domain.TutorialLogic
 import com.vaishnav.safenet.domain.VoiceOwnerLogic
 import com.vaishnav.safenet.service.SafeNetAccessibilityService
@@ -80,6 +81,10 @@ fun InteractiveTutorialDialog(app: SafeNetApp, onDone: () -> Unit) {
             }
             Text(TutorialLogic.progressLabel(index),
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text(SafetyPolicyLogic.PRACTICE_BANNER, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 steps.forEachIndexed { i, _ ->
@@ -273,7 +278,7 @@ fun WhatsAppAutoSection(app: SafeNetApp, onNotice: (String) -> Unit) {
                 "itself during takeover — like the SIM call. It only taps " +
                 "WhatsApp's Send button for your SafeNet alert; if WhatsApp " +
                 "UI changes, it stops and leaves the message ready to send " +
-                "manually. WhatsApp has no official auto-send API.",
+                "manually. " + SafetyPolicyLogic.WHATSAPP_WARNING,
                 style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

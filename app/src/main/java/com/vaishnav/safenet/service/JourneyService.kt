@@ -1513,6 +1513,17 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         com.vaishnav.safenet.domain.WakeListeningLogic
             .notificationText(journeyActiveNow())
 
+
+    /** 2.3.0: neutral lock-screen public version — reveals nothing. */
+    private fun neutralPublicVersion(channel: String): Notification =
+        NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(
+                com.vaishnav.safenet.domain.SafetyPolicyLogic.PUBLIC_NOTIFICATION_TITLE)
+            .setContentText(
+                com.vaishnav.safenet.domain.SafetyPolicyLogic.PUBLIC_NOTIFICATION_TEXT)
+            .build()
+
     /** Ongoing foreground notification: always visible, honest, stoppable. */
     private fun buildNotification(): Notification {
         val openApp = PendingIntent.getActivity(
@@ -1529,7 +1540,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(neutralPublicVersion(CHANNEL_MONITORING))
             .setContentIntent(openApp)
         when {
             takeoverActive -> {
@@ -1575,7 +1587,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(neutralPublicVersion(CHANNEL_ALERTS))
             .setOngoing(true)
             .setAutoCancel(false)
             .setWhen(deadlineMs)
@@ -1598,7 +1611,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             .setContentText("Open SafeNet")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(neutralPublicVersion(CHANNEL_ALERTS))
             .setOngoing(true).setAutoCancel(false)
             .setContentIntent(guardianCallPendingIntent(CALL_MODE_GUARDIAN_CALL, 40))
             .setFullScreenIntent(guardianCallPendingIntent(CALL_MODE_GUARDIAN_CALL, 41), true)
@@ -1620,7 +1634,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             .setContentText("SafeNet active")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(neutralPublicVersion(CHANNEL_ALERTS))
             .setOngoing(true)
             .setContentIntent(guardianCallPendingIntent(CALL_MODE_TAKEOVER, 31))
             .addAction(
