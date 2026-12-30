@@ -26,6 +26,10 @@ class LocalStore(context: Context) {
     var voiceTriggerConsent: Boolean
         get() = safeBoolean("voice_consent")
         set(v) { prefs.edit().putBoolean("voice_consent", v).commit() }
+    /** 2.1.0: always wake-listening opt-in (off default; Journey-only). */
+    var alwaysListeningEnabled: Boolean
+        get() = safeBoolean("always_listening")
+        set(v) { prefs.edit().putBoolean("always_listening", v).commit() }
     /** "system" | "light" | "dark" — persisted appearance choice. */
     var themeMode: String
         get() = com.vaishnav.safenet.domain.ThemeModeLogic.normalize(

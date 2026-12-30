@@ -327,6 +327,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         }
         if (Build.VERSION.SDK_INT >= 30 &&
             store.voiceTriggerConsent &&
+            (store.alwaysListeningEnabled || store.activeJourney() != null || takeoverActive) &&
             hasPermission(Manifest.permission.RECORD_AUDIO)
         ) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -930,8 +931,23 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     }
 
     // ------------------------------------------------- wake phrase + answers
+    private fun journeyActiveNow(): Boolean =
+        journeyId != null || store.activeJourney() != null
+
+    private fun wakeAllowedNow(): Boolean =
+        com.vaishnav.safenet.domain.WakeListeningLogic.wakeListeningAllowed(
+            store.voiceTriggerConsent, journeyActiveNow(), store.alwaysListeningEnabled)
+
     private fun startWakeListeningIfConsented() {
         if (voicePausedByActivity || speaking) return
+        if (listenMode == ListenMode.WAKE && !wakeAllowedNow()) {
+            wakeListening = false
+            try { speechRecognizer?.cancel() } catch (e: Exception) { /* ignore */ }
+            VoiceStatusStore.setStatus(this,
+                "Wake listening starts with Safe Journey.",
+                listening = false, mode = listenMode.name)
+            return
+        }
         if (!store.voiceTriggerConsent) {
             // Fall/takeover answers can still be tapped; say so honestly.
             if (listenMode != ListenMode.WAKE) {
@@ -978,7 +994,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         if (!store.voiceTriggerConsent) return false
         if (!hasPermission(Manifest.permission.RECORD_AUDIO)) return false
         return when (listenMode) {
-            ListenMode.WAKE -> true
+            ListenMode.WAKE -> wakeAllowedNow()
             ListenMode.FALL_ANSWER -> store.pendingFallDeadlineMs > System.currentTimeMillis()
             ListenMode.GUARDIAN_CALL -> guardianCallJob?.isActive == true
             ListenMode.TAKEOVER -> takeoverActive
@@ -1444,19 +1460,18 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_MONITORING, "SafeNet monitoring",
+                CHANNEL_MONITORING, "SafeNet",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Visible while Guardian Mode / Safe Journey / " +
-                    "Iris takeover is running. Shows exactly what is on."
+                description = "SafeNet status."
             }
         )
         nm.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_ALERTS, "SafeNet safety alerts",
+                CHANNEL_ALERTS, "SafeNet alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Fall countdown, Guardian Call and Iris takeover alerts."
+                description = "SafeNet alerts."
                 enableVibration(true)
             }
         )
@@ -1480,21 +1495,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         )
     }
 
-    private fun monitoringStatusText(): String {
-        val parts = mutableListOf<String>()
-        if (store.fallDetectionConsent) parts += "fall detection on"
-        if (store.voiceTriggerConsent) {
-            parts += if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                "silently listening for '${store.triggerPhrase}' only"
-            } else {
-                "wake phrase on, mic permission missing"
-            }
-        }
-        if (store.gestureShakeEnabled) parts += "shake SOS on"
-        if (store.gestureVolumeEnabled) parts += "volume-button SOS on"
-        if (parts.isEmpty()) parts += "location sharing for your journey/incident"
-        return parts.joinToString(" · ")
-    }
+    private fun monitoringStatusText(): String =
+        com.vaishnav.safenet.domain.WakeListeningLogic
+            .notificationText(journeyActiveNow())
 
     /** Ongoing foreground notification: always visible, honest, stoppable. */
     private fun buildNotification(): Notification {
@@ -1506,7 +1509,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_MONITORING)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(label)
+            .setContentTitle(com.vaishnav.safenet.domain.WakeListeningLogic.notificationTitle(journeyActiveNow()))
             .setContentText(monitoringStatusText())
             .setStyle(NotificationCompat.BigTextStyle().bigText(monitoringStatusText()))
             .setOngoing(true)
@@ -1521,7 +1524,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     serviceActionIntent(ACTION_STAND_DOWN, 11)
                 )
                 builder.addAction(
-                    0, "Open Iris panel",
+                    0, "Open SafeNet",
                     guardianCallPendingIntent(CALL_MODE_TAKEOVER, 12)
                 )
             }
@@ -1536,7 +1539,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 )
             }
             else -> builder.addAction(
-                0, "Stop monitoring",
+                0, "Stop",
                 serviceActionIntent(ACTION_DISABLE_GUARDIAN_MODE, 15)
             )
         }
@@ -1552,9 +1555,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private fun buildFallNotification(deadlineMs: Long): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Possible fall detected")
+            .setContentTitle("SafeNet")
             .setContentText(
-                "Tap or say 'I am safe' — otherwise Iris alerts your guardians."
+                "Open SafeNet"
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -1577,8 +1580,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private fun buildGuardianCallNotification(): Notification =
         NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Iris is checking on you")
-            .setContentText("Are you safe? Say 'I am safe' or 'madad'.")
+            .setContentTitle("SafeNet")
+            .setContentText("Open SafeNet")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -1599,19 +1602,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Iris is handling")
-            .setContentText(
-                "Location sending. Contacting your guardians in priority order. " +
-                    "Auto-call provider pending."
-            )
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "Location sending. Contacting your guardians in priority " +
-                        "order (SMS from this phone when consented, otherwise " +
-                        "one-tap SMS queued). Auto-call provider pending — no " +
-                        "automatic voice call is placed yet."
-                )
-            )
+            .setContentTitle("SafeNet")
+            .setContentText("SafeNet active")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

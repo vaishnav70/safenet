@@ -3435,6 +3435,7 @@ private fun MoreScreen(
     var largeText by remember { mutableStateOf(app.localStore.largeText) }
     var highContrast by remember { mutableStateOf(app.localStore.highContrast) }
     var voiceConsent by remember { mutableStateOf(app.localStore.voiceTriggerConsent) }
+    var alwaysListening by remember { mutableStateOf(app.localStore.alwaysListeningEnabled) }
     var fallConsent by remember { mutableStateOf(app.localStore.fallDetectionConsent) }
     var triggerPhrase by remember { mutableStateOf(app.localStore.triggerPhrase) }
     var displayName by remember { mutableStateOf(app.localStore.displayName) }
@@ -3554,13 +3555,25 @@ private fun MoreScreen(
                 Spacer(Modifier.size(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Voice trigger consent", fontWeight = FontWeight.SemiBold)
-                    Text("Allow SafeNet to listen for your trigger phrase. Listening only runs while monitoring is visibly on.",
+                    Text("Allow SafeNet to listen for your trigger phrase during Safe Journey (or always, if you enable it below).",
                         style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(voiceConsent, {
                     voiceConsent = it; app.localStore.voiceTriggerConsent = it
                     notice = "Saved ✓ Voice trigger consent " +
                         if (it) "on." else "off."
+                })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Always wake listening", fontWeight = FontWeight.SemiBold)
+                    Text("Off (recommended): wake phrase listens only during Safe Journey, so no mic green dot otherwise. On: listens whenever monitoring runs - green dot shows and battery use rises.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(alwaysListening, {
+                    alwaysListening = it; app.localStore.alwaysListeningEnabled = it
+                    notice = "Saved \u2713 Always wake listening " + if (it) "on - restart monitoring to apply." else "off - Journey only."
                 })
             }
             Spacer(Modifier.height(8.dp))

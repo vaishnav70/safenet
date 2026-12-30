@@ -5,6 +5,16 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.1.0 (versionCode 17) - neutral notification, Journey-only listening
+
+- Ongoing notification is neutral: "SafeNet" / "SafeNet - Journey
+  active" - no listening/guardian/fall wording for onlookers.
+- Wake-phrase listening runs only during Safe Journey by default;
+  Guardian Mode alone uses no microphone (no green dot), while fall
+  detection and gestures still work. More -> Privacy & voice trigger ->
+  "Always wake listening" re-enables always listening with a warning.
+- No volume muting; on-device recognizer still preferred.
+
 ## 2.0.1 (versionCode 16) — notifications never silenced
 
 - **Volume muting removed completely:** SafeNet never changes any

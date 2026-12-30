@@ -1,1 +1,6 @@
-{"apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk", "changelog": "SafeNet 2.0.1: volume muting removed completely - SafeNet never silences phone notifications. On-device speech recognizer preferred (no beep, offline) when available, longer calmer sessions otherwise. Custom gestures, contrast UI, discreet silent, owner voice, map preserved. Same signing key - installs over old app.", "versionCode": 16, "versionName": "2.0.1"}
+{
+  "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
+  "changelog": "SafeNet 2.1.0: neutral notification (SafeNet / Journey active, nothing revealing), wake listening only during Safe Journey by default so no mic green dot in Guardian Mode alone (fall/gesture still work), optional Always wake listening setting with warning. No volume muting, on-device recognizer preferred. Same signing key - installs over old app.",
+  "versionCode": 17,
+  "versionName": "2.1.0"
+}
