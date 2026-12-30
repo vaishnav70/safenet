@@ -12,10 +12,16 @@ android {
         applicationId = "com.vaishnav.safenet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "2.5.0"
+        versionCode = 22
+        versionName = "2.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
+        // Size: ship arm64-v8a native libs only (MapLibre ships 4 ABIs;
+        // arm64 covers virtually all phones since ~2019 incl. Mi/HyperOS).
+        // This is the single biggest APK cut (58MB -> ~20MB range).
+        ndk { abiFilters += "arm64-v8a" }
+        // Size: library locales trimmed to the languages SafeNet ships.
+        resourceConfigurations += listOf("en", "hi")
     }
     // Permanent SafeNet signing: GitHub Actions decodes the keystore from
     // secrets and passes these env vars, so every APK has the SAME signature
@@ -50,12 +56,19 @@ android {
     }
     buildTypes {
         debug {
+            // CI ships assembleDebug as the installable APK, so the size
+            // optimizations must apply here too: R8 minify + resource
+            // shrinking (strips unused Compose icons/library code).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (hasSafenetSigning) {
                 signingConfig = signingConfigs.getByName("safenet")
             }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (hasSafenetSigning) {
                 signingConfig = signingConfigs.getByName("safenet")
@@ -78,7 +91,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
@@ -89,5 +101,4 @@ dependencies {
     // OpenGL variant for widest phone compatibility (incl. Mi).
     implementation("org.maplibre.gl:android-sdk-opengl:13.8.0")
     testImplementation("junit:junit:4.13.2")
-    debugImplementation("androidx.compose.ui:ui-tooling")
 }

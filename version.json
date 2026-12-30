@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.5.0: automatic guardian escalation is opt-in OFF by default with warning; big manual Call next guardian button is default so a live call is never interrupted. Escalation/incident state persists across process death, monitoring heartbeat shows armed health with Tap to re-arm, alert status separates prepared vs sent (delivery not confirmed) vs acknowledged, private notification wording is truthful. Same signing key - installs over old app.",
-  "versionCode": 21,
-  "versionName": "2.5.0"
+  "changelog": "SafeNet 2.6.0 optimization: APK much smaller (arm64 native libs only, R8 minify + resource shrinking, trimmed locales) and smoother startup; all features unchanged. Same signing key - installs over old app.",
+  "versionCode": 22,
+  "versionName": "2.6.0"
 }
