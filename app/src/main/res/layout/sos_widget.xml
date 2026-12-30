@@ -7,6 +7,6 @@
         android:layout_width="match_parent" android:layout_height="64dp"
         android:text="SafeNet SOS" android:textSize="20sp"
         android:textColor="#FFFFFF" android:background="#C62828" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+    <TextView android:id="@+id/sos_widget_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:text="Tap for help" android:textColor="#FFFFFF" android:textSize="14sp" />
 </LinearLayout>

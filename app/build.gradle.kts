@@ -12,8 +12,8 @@ android {
         applicationId = "com.vaishnav.safenet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "2.6.0"
+        versionCode = 23
+        versionName = "2.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         // Size: ship arm64-v8a native libs only (MapLibre ships 4 ABIs;

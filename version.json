@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.6.0 optimization: APK much smaller (arm64 native libs only, R8 minify + resource shrinking, trimmed locales) and smoother startup; all features unchanged. Same signing key - installs over old app.",
-  "versionCode": 22,
-  "versionName": "2.6.0"
+  "changelog": "SafeNet 2.7.0 P0 audit fix: every SOS trigger (triple-tap, Guardian Call madad/silence, tile, widget, voice, fall) through one takeover/dispatch coordinator; ack race check before each guardian; honest local ack wording; tile/widget honest failure. Opt-in chain kept. Same signing key.",
+  "versionCode": 23,
+  "versionName": "2.7.0"
 }

@@ -205,8 +205,11 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 // three-tap): go foreground first, then take over.
                 ensureForeground()
                 startTakeover(
-                    IncidentLevel.L3, trigger,
-                    "Help requested by tap/voice. Iris is taking over."
+                    IncidentLevel.fromValue(
+                        intent.getIntExtra(EXTRA_LEVEL, IncidentLevel.L3.value)),
+                    trigger,
+                    intent.getStringExtra(EXTRA_NOTE)
+                        ?: "Help requested by tap/voice. Iris is taking over."
                 )
                 return START_STICKY
             }
@@ -759,10 +762,10 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                         ?.guardianName ?: "A guardian"
                     store.addTimeline(
                         incidentId,
-                        "$who acknowledged. Iris stopped re-contacting; location still sending."
+                        com.vaishnav.safenet.domain.SosCoordinatorLogic.ackWording(who)
                     )
                     store.lastAutoTrigger =
-                        "$who acknowledged. Location still sending until you stand down."
+                        com.vaishnav.safenet.domain.SosCoordinatorLogic.ackWording(who)
                     mainHandler.post {
                         speak("$who acknowledged. Location is still sending. " +
                             "Say I am safe to stand down.")
@@ -839,7 +842,17 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                                     "${chain.guardianIndex + 1} (${nextGuardian.name}).")
                         }
                     }
-                    val line = DispatchManager.placeGuardianCallAt(
+                    // Ack race re-check immediately before dialling.
+                    val ackNow = store.dispatchRecords(incidentId)
+                        .any { it.state == "acknowledged" }
+                    val stoodNow = store.incidentById(incidentId)?.status
+                        .let { it == "stood_down" || it == "closed" }
+                    val line = if (!com.vaishnav.safenet.domain
+                            .SosCoordinatorLogic.mayContactNextGuardian(ackNow, stoodNow)) {
+                        store.addTimeline(incidentId, com.vaishnav.safenet.domain
+                            .SosCoordinatorLogic.stopReason(ackNow, stoodNow))
+                        null
+                    } else DispatchManager.placeGuardianCallAt(
                         app, incidentId, chain.guardianIndex)
                     store.lastAutoTrigger = line ?:
                         com.vaishnav.safenet.domain.GuardianEscalationLogic.statusLine(
@@ -1822,6 +1835,26 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         const val EXTRA_GUARDIAN_NAME = "guardian_name"
         const val EXTRA_CALL_MODE = "call_mode"
         const val EXTRA_AUTO_REASSURANCE = "auto_reassurance"
+        const val EXTRA_LEVEL = "level"
+        const val EXTRA_NOTE = "note"
+
+        /** THE one SOS coordinator entry (2.7.0): triple-tap, Guardian
+         *  Call madad/silence, tile, widget, voice, fall all land here
+         *  -> startTakeover -> dispatch + escalation. Returns false on
+         *  honest failure so tile/widget can say no alert was sent. */
+        fun startSos(context: Context, trigger: String,
+                     level: IncidentLevel = IncidentLevel.L3,
+                     note: String = "Help requested. Iris is taking over."): Boolean {
+            val intent = Intent(context, JourneyService::class.java).apply {
+                action = ACTION_FALL_HELP
+                putExtra(EXTRA_TRIGGER, trigger)
+                putExtra(EXTRA_LEVEL, level.value)
+                putExtra(EXTRA_NOTE, note)
+            }
+            return try {
+                ContextCompat.startForegroundService(context, intent); true
+            } catch (e: Exception) { false }
+        }
 
         const val CALL_MODE_FALL = "fall"
         const val CALL_MODE_GUARDIAN_CALL = "guardian_call"

@@ -410,17 +410,13 @@ class SafeNetAccessibilityService : AccessibilityService() {
     // -------------------------------------------------------------- actions
     /** Three-tap / "Need help now": immediate L3 Iris takeover. */
     private fun startTakeoverNow() {
-        val intent = Intent(this, JourneyService::class.java)
-            .setAction(JourneyService.ACTION_FALL_HELP)
-            .putExtra(JourneyService.EXTRA_TRIGGER, "triple_tap")
-        try {
-            ContextCompat.startForegroundService(this, intent)
-        } catch (e: Exception) {
-            sendServiceAction(
-                JourneyService.ACTION_FALL_HELP,
-                JourneyService.EXTRA_TRIGGER to "triple_tap"
-            )
-        }
+        // Same coordinator as every real SOS trigger (2.7.0).
+        val ok = JourneyService.startSos(this, "triple_tap",
+            com.vaishnav.safenet.domain.IncidentLevel.L3,
+            "Triple-tap SOS from floating handle. Iris is taking over.")
+        if (!ok) sendServiceAction(
+            JourneyService.ACTION_FALL_HELP,
+            JourneyService.EXTRA_TRIGGER to "triple_tap")
     }
 
     private fun startGuardianCall() {

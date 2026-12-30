@@ -1089,15 +1089,15 @@ private fun HomeScreen(
     }
 
     fun createIncident(level: IncidentLevel, trigger: String, note: String) {
-        // Local first (offline-safe): incident + timeline + Iris dispatch plan.
-        val (incident, dispatch) = IncidentCreator.createLocal(app, level, trigger, note)
-        incidents.add(0, incident)
-        activeIncident = incident
-        dispatchRecords.clear(); dispatchRecords.addAll(dispatch)
-        JourneyService.start(context, app.localStore.activeJourney()?.id, incident.id,
-            "Incident ${level.label} active")
-        scope.launch { IncidentCreator.sync(app, incident, dispatch, note) }
-        status = "Incident started: ${level.label}. Iris dispatch queued below."
+        // 2.7.0 P0: EVERY real SOS (triple-tap, Guardian Call madad /
+        // silence) goes through the same takeover/dispatch coordinator
+        // as tile/widget/voice/fall. No local-only incident that never
+        // contacts guardians. UI picks the incident up via polling.
+        val ok = JourneyService.startSos(context, trigger, level, note)
+        status = if (ok)
+            com.vaishnav.safenet.domain.SosCoordinatorLogic.triggerStartedLine(trigger)
+        else "SOS could not start. Call 112 or a guardian directly. " +
+            "No alert was sent."
     }
 
     /** Discreet SOS: triple-tap on the hero card or the header logo. */
@@ -1110,8 +1110,8 @@ private fun HomeScreen(
             IncidentLevel.L2, "triple_tap",
             "Triple-tap silent SOS from inside the app"
         )
-        status = "Silent SOS started by triple-tap. Iris dispatch is queued " +
-            "below — tap 'I am safe' to stand down if this was a mistake."
+        status = "Silent SOS started by triple-tap. Iris is contacting " +
+            "your guardians — tap 'I am safe' to stand down if this was a mistake."
     }
 
     // Logo triple-tap from another tab lands here exactly once.
@@ -1825,7 +1825,7 @@ private fun HomeScreen(
                                     Text("No answer")
                                 }
                                 TextButton(onClick = { updateDispatch(step, "acknowledged") }) {
-                                    Text("Answered")
+                                    Text("Mark answered (on this phone)")
                                 }
                             }
                         }

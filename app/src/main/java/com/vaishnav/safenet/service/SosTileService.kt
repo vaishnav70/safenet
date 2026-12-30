@@ -1,13 +1,15 @@
 package com.vaishnav.safenet.service
 
-import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import androidx.core.content.ContextCompat
+import com.vaishnav.safenet.SafeNetApp
+import com.vaishnav.safenet.domain.IncidentLevel
+import com.vaishnav.safenet.domain.SosCoordinatorLogic
 
-/** Quick Settings SOS tile: one tap, no app open needed. Duplicate
- *  taps are absorbed by JourneyService TriggerLogic. */
+/** Quick Settings SOS tile: one tap through the same takeover/dispatch
+ *  coordinator as every other trigger. Honest failure: if the service
+ *  cannot start, tile goes inactive and says no alert was sent. */
 class SosTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
@@ -21,14 +23,25 @@ class SosTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, JourneyService::class.java).apply {
-            action = JourneyService.ACTION_FALL_HELP
-            putExtra(JourneyService.EXTRA_TRIGGER, "quick_settings_tile")
+        val ok = JourneyService.startSos(
+            this, "quick_settings_tile", IncidentLevel.L3,
+            "Help requested from Quick Settings tile. Iris is taking over.")
+        if (ok) {
+            qsTile?.apply {
+                state = Tile.STATE_ACTIVE
+                if (Build.VERSION.SDK_INT >= 29) subtitle = "SOS started"
+                updateTile()
+            }
+        } else {
+            runCatching {
+                (application as SafeNetApp).localStore.lastAutoTrigger =
+                    SosCoordinatorLogic.tileFailureLine()
+            }
+            qsTile?.apply {
+                state = Tile.STATE_INACTIVE
+                if (Build.VERSION.SDK_INT >= 29) subtitle = "Failed - open SafeNet"
+                updateTile()
+            }
         }
-        // Starting a foreground service from QS is allowed for the tile
-        // tap; JourneyService goes foreground immediately.
-        try { ContextCompat.startForegroundService(this, intent) }
-        catch (e: Exception) { /* tile state reset below */ }
-        qsTile?.apply { state = Tile.STATE_ACTIVE; updateTile() }
     }
 }

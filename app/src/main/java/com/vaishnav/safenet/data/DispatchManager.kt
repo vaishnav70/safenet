@@ -251,12 +251,18 @@ object DispatchManager {
         for ((index, guardian) in sequence.withIndex()) {
             // Ack / stand-down stops contacting further guardians.
             val current = store.incidentById(incident.id)
-            if (current == null || current.status == "stood_down" || current.status == "closed") {
+            val stoodDownNow = current == null ||
+                current.status == "stood_down" || current.status == "closed"
+            // Ack race: an ack recorded while contacting the previous
+            // guardian stops contacting the next one.
+            val ackNow = store.dispatchRecords(incident.id)
+                .any { it.state == "acknowledged" }
+            if (!com.vaishnav.safenet.domain.SosCoordinatorLogic
+                    .mayContactNextGuardian(ackNow, stoodDownNow)) {
                 stoppedEarly = true
-                store.addTimeline(
-                    incident.id,
-                    "Iris stopped contacting guardians: incident stood down."
-                )
+                store.addTimeline(incident.id,
+                    com.vaishnav.safenet.domain.SosCoordinatorLogic
+                        .stopReason(ackNow, stoodDownNow))
                 break
             }
             val n = index + 1
@@ -507,6 +513,18 @@ object DispatchManager {
         val sequence = GuardianContactLogic.buildSequence(
             store.guardians().map { GuardianContact(it.id, it.name, it.phone, it.priority) })
         val guardian = sequence.getOrNull(guardianIndex) ?: return null
+        // Ack race re-check before every guardian call (manual chain too).
+        val ackNow = store.dispatchRecords(incidentId)
+            .any { it.state == "acknowledged" }
+        val stoodNow = store.incidentById(incidentId)?.status
+            .let { it == "stood_down" || it == "closed" }
+        if (!com.vaishnav.safenet.domain.SosCoordinatorLogic
+                .mayContactNextGuardian(ackNow, stoodNow)) {
+            store.addTimeline(incidentId, com.vaishnav.safenet.domain
+                .SosCoordinatorLogic.stopReason(ackNow, stoodNow))
+            return com.vaishnav.safenet.domain.SosCoordinatorLogic
+                .stopReason(ackNow, stoodNow)
+        }
         val dialRecord = store.dispatchRecords(incidentId)
             .firstOrNull { it.guardianId == guardian.guardianId && it.channel == "dial" }
         if (!force && dialRecord != null &&
@@ -608,11 +626,8 @@ object DispatchManager {
         persistEscalationSnapshot(
             app, incidentId, nextGuardianIndex = -1, acknowledged = true)
         val who = guardianName.ifBlank { "A guardian" }
-        app.localStore.addTimeline(
-            incidentId,
-            "$who acknowledged. Iris stopped re-contacting; location still sending " +
-                "until you stand down."
-        )
+        app.localStore.addTimeline(incidentId,
+            com.vaishnav.safenet.domain.SosCoordinatorLogic.ackWording(who))
         auditEvent(app, incidentId, "dispatch_acknowledged", "$who acknowledged the incident.")
     }
 
