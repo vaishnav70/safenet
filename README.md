@@ -5,14 +5,16 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
-## 2.0.0 (versionCode 15) — core freeze
+## 2.0.1 (versionCode 16) — notifications never silenced
 
-- **Wake-phrase beep suppressed:** notification/system/media streams are
-  muted only for the recognizer start/restart moment and restored;
-  longer listening sessions, silence backoff (1.5s→8s), on-device
-  recognition preferred. Only the wake phrase activates; other speech
-  is ignored. Vosk offline evaluated and deferred (~40 MB model +
-  ~10 MB lib + ~300 MB RAM on top of the MapLibre APK).
+- **Volume muting removed completely:** SafeNet never changes any
+  stream volume; phone notifications never go silent because of
+  SafeNet. Wake listening prefers the on-device speech recognizer
+  (API 31+, no beep, offline) when the phone offers it, otherwise
+  the regular recognizer with longer sessions + silence backoff.
+  Only the wake phrase activates; other speech is ignored.
+
+## 2.0.0 (versionCode 15) — core freeze
 - **Custom gestures (More → Custom gestures):** triple-tap handle
   on/off, shake SOS, volume-down double/long press (accessibility key
   filter, single press still lowers volume), floating handle

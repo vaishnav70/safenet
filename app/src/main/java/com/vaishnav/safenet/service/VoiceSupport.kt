@@ -1,9 +1,33 @@
 package com.vaishnav.safenet.service
 
 import android.content.Context
+import android.os.Build
+import android.speech.SpeechRecognizer
 import com.vaishnav.safenet.domain.VoiceAnswer
 import com.vaishnav.safenet.domain.VoiceAnswerLogic
 import com.vaishnav.safenet.domain.WakePhrase
+
+
+/**
+ * Recognizer factory (2.0.1): prefer the on-device recognizer
+ * (API 31+, no beep, offline, voice stays on phone) when the phone
+ * offers it; otherwise the regular recognizer with longer sessions
+ * and restart backoff. SafeNet NEVER changes any stream volume —
+ * phone notifications must never go silent because of SafeNet.
+ */
+object RecognizerFactory {
+    fun create(context: Context): SpeechRecognizer =
+        if (Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
+
+    fun isOnDevice(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+}
 
 /**
  * Persisted voice-listening status for the UI.

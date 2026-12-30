@@ -135,7 +135,6 @@ class GuardianCallActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
-        BeepSuppressor.restoreNow(this)
         handler.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (e: Exception) { /* ignore */ }
         try { recognizer?.destroy() } catch (e: Exception) { /* ignore */ }
@@ -523,7 +522,7 @@ class GuardianCallActivity : Activity() {
         }
         try {
             if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                recognizer = RecognizerFactory.create(this)
                 recognizer?.setRecognitionListener(recognitionListener)
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -552,7 +551,6 @@ class GuardianCallActivity : Activity() {
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 10)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
-            BeepSuppressor.muteBriefly(this)
             listening = true
             listeningSinceMs = System.currentTimeMillis()
             heardView.text = "Listening ($sessionLanguage)… say \"I am safe\" or \"madad\""

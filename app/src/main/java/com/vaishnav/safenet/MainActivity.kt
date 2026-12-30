@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.vaishnav.safenet.service.RecognizerFactory
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -2711,7 +2712,7 @@ private fun VoiceTestSection(app: SafeNetApp, onAlertForReal: (() -> Unit)?) {
         try {
             if (recognizerHolder.recognizer == null) {
                 recognizerHolder.recognizer =
-                    SpeechRecognizer.createSpeechRecognizer(context)
+                    RecognizerFactory.create(context)
             }
             val recognizer = recognizerHolder.recognizer!!
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -3576,8 +3577,10 @@ private fun MoreScreen(
             Text(
                 "Wake-phrase honesty: listening uses this phone's speech " +
                     "recognition while the visible monitoring notification is on. " +
-                    "2.0.0 suppresses the recognizer beep and uses longer, " +
-                    "calmer listening sessions, preferring on-device recognition. " +
+                    "2.0.1 never changes your phone volume or silences " +
+                    "notifications. It prefers on-device recognition " +
+                    "(no beep, offline) when your phone offers it, with " +
+                    "longer, calmer listening sessions otherwise. " +
                     "It may still need internet on some phones, and HyperOS/other " +
                     "makers can stop background mic access when the screen locks " +
                     "unless Autostart + Unrestricted battery are allowed below. " +

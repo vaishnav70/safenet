@@ -989,7 +989,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         if (!shouldListenNow() || wakeListening) return
         try {
             if (speechRecognizer == null) {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                speechRecognizer = RecognizerFactory.create(this)
                 speechRecognizer?.setRecognitionListener(recognitionListener)
             }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1026,8 +1026,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
             heardRmsDb.clear()
-            // Suppress the recognizer beep for this start/restart moment.
-            BeepSuppressor.muteBriefly(this)
+            // 2.0.1: never mute any volume; on-device recognizer preferred.
             wakeListening = true
             VoiceStatusStore.setStatus(
                 this, listeningStatusText(), listening = true, mode = listenMode.name
@@ -1416,7 +1415,6 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             speechRecognizer = null
             wakeListening = false
         }
-        BeepSuppressor.restoreNow(this)
         VoiceStatusStore.setStatus(
             this, "Monitoring stopped. Not listening.",
             listening = false, mode = "OFF"
@@ -1435,7 +1433,6 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         try { sensorManager?.unregisterListener(this) } catch (e: Exception) { /* ignore */ }
         try { speechRecognizer?.destroy() } catch (e: Exception) { /* ignore */ }
         speechRecognizer = null
-        BeepSuppressor.restoreNow(this)
         try { tts?.stop(); tts?.shutdown() } catch (e: Exception) { /* ignore */ }
         tts = null
         scope.cancel()

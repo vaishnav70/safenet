@@ -17,7 +17,6 @@
          SpeechRecognizer start/restart so the recognizer beep (loud on
          HyperOS with screen off) is suppressed, then restore volumes.
          Ring/alarm/call streams are never touched. -->
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Fall countdown / Guardian Call full-screen alert over the lock
          screen. Android 14+ grants this by default only to calling/alarm
          apps; other users must allow it in Settings > Apps > SafeNet >
