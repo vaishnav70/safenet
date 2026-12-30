@@ -48,6 +48,8 @@ import com.vaishnav.safenet.domain.FallTakeoverLogic
 import com.vaishnav.safenet.domain.GuardianContactLogic
 import com.vaishnav.safenet.domain.IncidentLevel
 import com.vaishnav.safenet.domain.IncidentLogic
+import com.vaishnav.safenet.domain.RecognizerBackoff
+import com.vaishnav.safenet.domain.ShakeDetector
 import com.vaishnav.safenet.domain.VoiceAnswer
 import com.vaishnav.safenet.domain.VoiceAnswerLogic
 import com.vaishnav.safenet.domain.WakeAction
@@ -128,6 +130,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     /** True while TTS is speaking; recognizer must not hear Iris itself. */
     private var speaking = false
     private var consecutiveRecognizerErrors = 0
+    private var consecutiveSilenceErrors = 0
+    private val shakeDetector = ShakeDetector()
     private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
@@ -453,7 +457,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     // -------------------------------------------------------- fall detection
     private fun startFallDetectionIfConsented() {
-        if (!store.fallDetectionConsent) return
+        // Accelerometer serves fall detection and/or shake SOS (2.0.0).
+        if (!store.fallDetectionConsent && !store.gestureShakeEnabled) return
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accelerometer = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
         sensorManager = sm
@@ -462,12 +467,20 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
-        if (!store.fallDetectionConsent) {
+        if (!store.fallDetectionConsent && !store.gestureShakeEnabled) {
             sensorManager?.unregisterListener(this)
             return
         }
+        val now = System.currentTimeMillis()
+        if (store.gestureShakeEnabled && !takeoverActive &&
+            shakeDetector.onSample(event.values[0], event.values[1], event.values[2], now)
+        ) {
+            onShakeGesture()
+            return
+        }
+        if (!store.fallDetectionConsent) return
         val result = fallDetector.onSample(
-            event.values[0], event.values[1], event.values[2], System.currentTimeMillis()
+            event.values[0], event.values[1], event.values[2], now
         )
         if (result == FallEvent.FALL_SUSPECTED) onFallSuspected()
     }
@@ -502,6 +515,22 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 "within 30 seconds. Otherwise Iris will alert your guardians."
         )
         scheduleFallExpiry(deadline)
+    }
+
+    /** Shake SOS: Guardian Call check first (false shakes stay safe). */
+    private fun onShakeGesture() {
+        if (store.gesturePracticeActive) {
+            store.lastGestureTest = "Shake detected ✓ (practice - no alert sent)"
+            store.lastAutoTrigger = store.lastGestureTest
+            runCatching {
+                getSystemService(Vibrator::class.java)?.vibrate(
+                    VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+            refreshNotification()
+            return
+        }
+        store.lastAutoTrigger = "Shake SOS: Iris is checking on you."
+        startGuardianCallCheck()
     }
 
     private fun scheduleFallExpiry(deadlineMs: Long) {
@@ -974,13 +1003,31 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     arrayOf("en-IN", "hi-IN")
                 )
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                // Longer sessions (2.0.0): fewer restarts = fewer beeps.
+                // Wake mode waits through long silences; answer modes
+                // stay responsive.
+                val silenceMs = if (listenMode == ListenMode.WAKE) 10_000L else 3_500L
                 putExtra(
-                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    silenceMs
                 )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    silenceMs
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                    if (listenMode == ListenMode.WAKE) 8_000L else 2_000L
+                )
+                // Prefer on-device recognition where the phone offers it:
+                // no network, usually no beep, voice stays on phone.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
             heardRmsDb.clear()
+            // Suppress the recognizer beep for this start/restart moment.
+            BeepSuppressor.muteBriefly(this)
             wakeListening = true
             VoiceStatusStore.setStatus(
                 this, listeningStatusText(), listening = true, mode = listenMode.name
@@ -1017,6 +1064,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             VoiceStatusStore.setError(this@JourneyService, error, reason)
             // No-match / timeout / busy are normal in a listening loop.
             // Back off so we do not spin (or beep) constantly.
+            val isSilence = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (isSilence) consecutiveSilenceErrors++
             val backoff = when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     store.lastAutoTrigger =
@@ -1028,12 +1078,15 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     )
                     return
                 }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 3_000L
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                    RecognizerBackoff.errorDelayMs(consecutiveRecognizerErrors)
                 SpeechRecognizer.ERROR_NETWORK,
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> 5_000L
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    RecognizerBackoff.errorDelayMs(consecutiveRecognizerErrors + 1)
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 700L
-                else -> 1_200L
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                    RecognizerBackoff.silenceDelayMs(consecutiveSilenceErrors)
+                else -> RecognizerBackoff.errorDelayMs(consecutiveRecognizerErrors)
             }
             // A wedged recognizer (repeated busy/client errors) often
             // needs a fresh instance before it will listen again.
@@ -1055,11 +1108,13 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         override fun onResults(results: Bundle?) {
             wakeListening = false
             consecutiveRecognizerErrors = 0
+            consecutiveSilenceErrors = 0
             VoiceStatusStore.clearError(this@JourneyService)
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()?.let { VoiceStatusStore.setHeard(this@JourneyService, it) }
             if (handleSpeechResults(results, isPartial = false)) return
-            scheduleRecognizerRestart(600)
+            // Other speech in wake mode is ignored; restart calmly.
+            scheduleRecognizerRestart(if (listenMode == ListenMode.WAKE) 2_500 else 800)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -1361,6 +1416,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             speechRecognizer = null
             wakeListening = false
         }
+        BeepSuppressor.restoreNow(this)
         VoiceStatusStore.setStatus(
             this, "Monitoring stopped. Not listening.",
             listening = false, mode = "OFF"
@@ -1379,6 +1435,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         try { sensorManager?.unregisterListener(this) } catch (e: Exception) { /* ignore */ }
         try { speechRecognizer?.destroy() } catch (e: Exception) { /* ignore */ }
         speechRecognizer = null
+        BeepSuppressor.restoreNow(this)
         try { tts?.stop(); tts?.shutdown() } catch (e: Exception) { /* ignore */ }
         tts = null
         scope.cancel()
@@ -1431,11 +1488,13 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         if (store.fallDetectionConsent) parts += "fall detection on"
         if (store.voiceTriggerConsent) {
             parts += if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                "listening for '${store.triggerPhrase}'"
+                "silently listening for '${store.triggerPhrase}' only"
             } else {
                 "wake phrase on, mic permission missing"
             }
         }
+        if (store.gestureShakeEnabled) parts += "shake SOS on"
+        if (store.gestureVolumeEnabled) parts += "volume-button SOS on"
         if (parts.isEmpty()) parts += "location sharing for your journey/incident"
         return parts.joinToString(" · ")
     }

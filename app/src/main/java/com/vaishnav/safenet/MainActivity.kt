@@ -23,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -386,8 +388,9 @@ private fun ScreenTitle(title: String, subtitle: String) {
 }
 
 /**
- * Prototype backdrop: dark navy gradient, a giant shield watermark and the
- * SAFENET footer watermark. Falls back to a plain surface in high contrast.
+ * Backdrop (2.0.0): plain gradient only. The giant shield/SAFENET
+ * watermarks were removed - they overlapped cards and hurt contrast.
+ * Falls back to a plain surface in high contrast.
  */
 @Composable
 private fun SafeNetBackground(content: @Composable () -> Unit) {
@@ -405,27 +408,7 @@ private fun SafeNetBackground(content: @Composable () -> Unit) {
                     ) else SafeNetGradient
                 )
             )
-    ) {
-        Icon(
-            Icons.Filled.Shield,
-            contentDescription = null,
-            tint = (if (light) Teal else Mint).copy(alpha = 0.035f),
-            modifier = Modifier.size(360.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 110.dp, y = (-70).dp)
-        )
-        Text(
-            "SAFENET",
-            color = inkColor().copy(alpha = 0.012f),
-            fontSize = 44.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 6.sp,
-            maxLines = 1,
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .offset(y = 30.dp)
-        )
-        content()
-    }
+    ) { content() }
 }
 
 /** Prototype phone header: logo mark, SafeNet + status, Call 112 pill. */
@@ -462,7 +445,7 @@ private fun PrototypeHeader(
             Text(
                 statusText,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (hc) Color.Black else Muted,
+                color = if (hc) Color.Black else mutedColor(),
                 maxLines = 2
             )
         }
@@ -470,7 +453,8 @@ private fun PrototypeHeader(
             Modifier.clip(RoundedCornerShape(50))
                 .background(Danger)
                 .clickable { onCall112() }
-                .padding(horizontal = 14.dp, vertical = 9.dp)
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Call, contentDescription = "Call 112",
@@ -489,7 +473,7 @@ private fun StatusChip(label: String, accent: Color) {
         Modifier.clip(RoundedCornerShape(50))
             .background(if (hc) Color.White else glassFillStrongColor())
             .border(1.dp, if (hc) Color.Black else glassLineColor(), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .heightIn(min = 32.dp).padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
@@ -525,7 +509,7 @@ private fun QuickStat(
             Text(value, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium)
             Text(label, style = MaterialTheme.typography.bodySmall,
-                color = if (hc) Color.Black else Muted)
+                color = if (hc) Color.Black else mutedColor())
         }
     }
 }
@@ -557,10 +541,10 @@ private fun ChecklistRow(
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = if (hc) Color.Black else Muted)
+                color = if (hc) Color.Black else mutedColor())
         }
         if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
+            TextButton(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) { Text(actionLabel) }
         }
     }
 }
@@ -579,7 +563,7 @@ private fun TimelineRow(title: String, subtitle: String, accent: Color) {
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = if (hc) Color.Black else Muted)
+                color = if (hc) Color.Black else mutedColor())
         }
     }
 }
@@ -866,8 +850,8 @@ private fun MainShell(
         selectedIconColor = accentColor(),
         selectedTextColor = accentColor(),
         indicatorColor = if (hc) Color.LightGray else Teal.copy(alpha = 0.28f),
-        unselectedIconColor = if (hc) Color.Black else Muted,
-        unselectedTextColor = if (hc) Color.Black else Muted
+        unselectedIconColor = if (hc) Color.Black else mutedColor(),
+        unselectedTextColor = if (hc) Color.Black else mutedColor()
     )
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -931,10 +915,10 @@ private fun SectionCard(
             containerColor = if (hc) Color.White else glassFillColor(),
             contentColor = if (hc) Color.Black else inkColor()
         ),
-        border = BorderStroke(1.dp, if (hc) Color.Black else glassLineColor()),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        border = BorderStroke(1.5.dp, if (hc) Color.Black else glassLineColor()),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp).animateContentSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(8.dp).clip(CircleShape)
@@ -3238,6 +3222,204 @@ private fun JourneyScreen(app: SafeNetApp, session: Session) {
 }
 
 // ---------------------------------------------------------------- more
+
+// ------------------------------------------------------- custom gestures
+/**
+ * Custom gesture settings (2.0.0): triple-tap handle, shake SOS,
+ * volume-down double/long press, floating handle size/side/height,
+ * practice mode (no alert), and HyperOS setup steps. OS restrictions
+ * are stated honestly: SafeNet cannot enable accessibility/autostart
+ * itself, and some OEMs block key events with screen fully off.
+ */
+@Composable
+private fun GestureSettingsSection(app: SafeNetApp, onNotice: (String) -> Unit) {
+    val context = LocalContext.current
+    var triple by remember { mutableStateOf(app.localStore.gestureTripleTapEnabled) }
+    var shake by remember { mutableStateOf(app.localStore.gestureShakeEnabled) }
+    var volume by remember { mutableStateOf(app.localStore.gestureVolumeEnabled) }
+    var handleSize by remember { mutableStateOf(app.localStore.handleSize) }
+    var handleSide by remember { mutableStateOf(app.localStore.handleSide) }
+    var handleHeight by remember { mutableStateOf(app.localStore.handleHeight) }
+    var practiceLeft by remember { mutableIntStateOf(0) }
+    var lastTest by remember { mutableStateOf(app.localStore.lastGestureTest) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            practiceLeft = ((app.localStore.gesturePracticeUntilMs -
+                System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
+            lastTest = app.localStore.lastGestureTest
+        }
+    }
+    fun open(intent: Intent, fallback: String) {
+        try { context.startActivity(intent) }
+        catch (e: Exception) { onNotice(fallback) }
+    }
+    SectionCard("Custom gestures · your SOS shortcuts") {
+        Text(
+            "Configure how you call Iris without looking at the screen. " +
+                "Practice mode first - it sends no alert.",
+            style = MaterialTheme.typography.bodyMedium, color = mutedColor()
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Triple-tap floating handle", fontWeight = FontWeight.SemiBold)
+                Text("Three quick taps on the SafeNet handle = immediate help. " +
+                    "Needs SafeNet accessibility service ON.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            Switch(triple, {
+                triple = it; app.localStore.gestureTripleTapEnabled = it
+                onNotice("Saved ✓ Triple-tap handle " + if (it) "ON." else "OFF (tap opens panel).")
+            })
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Shake SOS", fontWeight = FontWeight.SemiBold)
+                Text("Shake phone hard 4 times while Guardian Mode monitoring " +
+                    "is running. Iris checks on you first, so a false shake " +
+                    "does not alert guardians.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            Switch(shake, {
+                shake = it; app.localStore.gestureShakeEnabled = it
+                onNotice("Saved ✓ Shake SOS " + if (it)
+                    "ON. Start Guardian Mode monitoring to arm it." else "OFF.")
+            })
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Volume-down button SOS", fontWeight = FontWeight.SemiBold)
+                Text("Double press OR long press Volume Down = Guardian Call " +
+                    "check. Single press still lowers volume normally. Needs " +
+                    "SafeNet accessibility service ON. Honest limit: some " +
+                    "HyperOS builds do not send button presses to apps while " +
+                    "the screen is fully off - test it on your phone.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            Switch(volume, {
+                volume = it; app.localStore.gestureVolumeEnabled = it
+                onNotice("Saved ✓ Volume-button SOS " + if (it)
+                    "ON. Enable SafeNet in Accessibility settings too." else "OFF.")
+            })
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Floating handle", fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("small" to "Small", "medium" to "Medium", "large" to "Large")
+                .forEach { (v, label) ->
+                    if (handleSize == v) Button(onClick = {},
+                        modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+                    else OutlinedButton(onClick = {
+                        handleSize = v; app.localStore.handleSize = v
+                        onNotice("Saved ✓ Handle size $label (applies in a few seconds).")
+                    }, modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+                }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("left" to "Left side", "right" to "Right side").forEach { (v, label) ->
+                if (handleSide == v) Button(onClick = {},
+                    modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+                else OutlinedButton(onClick = {
+                    handleSide = v; app.localStore.handleSide = v
+                    onNotice("Saved ✓ Handle on $label.")
+                }, modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("low" to "Low", "middle" to "Middle", "high" to "High")
+                .forEach { (v, label) ->
+                    if (handleHeight == v) Button(onClick = {},
+                        modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+                    else OutlinedButton(onClick = {
+                        handleHeight = v; app.localStore.handleHeight = v
+                        onNotice("Saved ✓ Handle height $label.")
+                    }, modifier = Modifier.weight(1f).height(48.dp)) { Text(label, maxLines = 1) }
+                }
+        }
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = {
+                app.localStore.gesturePracticeUntilMs =
+                    System.currentTimeMillis() + 60_000
+                app.localStore.lastGestureTest = ""
+                onNotice("Practice ON for 60 seconds: triple-tap handle, " +
+                    "shake, or volume-down double press. No alert will be sent.")
+            },
+            modifier = Modifier.fillMaxWidth().height(54.dp)
+        ) {
+            Text(if (practiceLeft > 0) "Practice running · ${practiceLeft}s left"
+                else "▶ Practice gestures (60s, no alert)")
+        }
+        if (lastTest.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(lastTest, color = accentColor(), fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("HyperOS / Xiaomi setup (do once)", fontWeight = FontWeight.SemiBold)
+        Text(
+            "1. Autostart: Settings → Apps → SafeNet → Autostart ON.\n" +
+                "2. Battery: Settings → Apps → SafeNet → Battery saver → No restrictions.\n" +
+                "3. Accessibility: Settings → Accessibility → SafeNet ON " +
+                "(Play Protect may warn - this is your choice; SafeNet reads " +
+                "no screen except WhatsApp Send with your consent).\n" +
+                "4. Full-screen: Settings → Apps → SafeNet → Full-screen " +
+                "notifications → Allow, and lock-screen notifications ON.\n" +
+                "5. Recent apps: lock SafeNet in recents so HyperOS does not kill it.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                // MIUI/HyperOS autostart screen; fallback to app settings.
+                try {
+                    context.startActivity(Intent().setComponent(
+                        android.content.ComponentName(
+                            "com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                        )))
+                } catch (e: Exception) {
+                    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")),
+                        "Open Settings → Apps → SafeNet → Autostart ON.")
+                }
+            }, modifier = Modifier.weight(1f).height(48.dp)) {
+                Text("Autostart", maxLines = 1)
+            }
+            OutlinedButton(onClick = {
+                open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                    "Open Settings → Accessibility → SafeNet.")
+            }, modifier = Modifier.weight(1f).height(48.dp)) {
+                Text("Accessibility", maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")),
+                    "Open Settings → Apps → SafeNet → Battery → No restrictions.")
+            }, modifier = Modifier.weight(1f).height(48.dp)) {
+                Text("Battery", maxLines = 1)
+            }
+            OutlinedButton(onClick = {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:${context.packageName}")),
+                        "Open Settings → Apps → SafeNet → Full-screen notifications.")
+                } else onNotice("Full-screen alerts already allowed on this Android version.")
+            }, modifier = Modifier.weight(1f).height(48.dp)) {
+                Text("Full-screen", maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun MoreScreen(
     app: SafeNetApp,
@@ -3394,10 +3576,13 @@ private fun MoreScreen(
             Text(
                 "Wake-phrase honesty: listening uses this phone's speech " +
                     "recognition while the visible monitoring notification is on. " +
-                    "It may need internet, may beep, and Android or the phone maker " +
-                    "can stop background mic access when the screen locks — it is a " +
-                    "helpful extra, not a guaranteed always-on hotword. Call 112 and " +
-                    "Guardian Call always remain available.",
+                    "2.0.0 suppresses the recognizer beep and uses longer, " +
+                    "calmer listening sessions, preferring on-device recognition. " +
+                    "It may still need internet on some phones, and HyperOS/other " +
+                    "makers can stop background mic access when the screen locks " +
+                    "unless Autostart + Unrestricted battery are allowed below. " +
+                    "Only your wake phrase activates it; other speech is ignored. " +
+                    "Call 112 and Guardian Call always remain available.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 8.dp)
             )
@@ -3462,6 +3647,8 @@ private fun MoreScreen(
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
+
+        GestureSettingsSection(app) { notice = it }
 
         // ---- Discreet mode + tutorial + offline map pack (1.7.0) ----
         var discreet by remember { mutableStateOf(app.localStore.discreetMode) }

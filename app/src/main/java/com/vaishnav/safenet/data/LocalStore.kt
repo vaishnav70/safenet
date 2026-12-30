@@ -104,6 +104,41 @@ class LocalStore(context: Context) {
     var reassuranceShownIncidentId: String
         get() = safeString("reassurance_shown_incident") ?: ""
         set(v) = prefs.edit().putString("reassurance_shown_incident", v).apply()
+    // ---- custom gestures (2.0.0) ----
+    /** Triple-tap floating handle SOS (accessibility service). */
+    var gestureTripleTapEnabled: Boolean
+        get() = safeBoolean("gesture_triple_tap", true)
+        set(v) { prefs.edit().putBoolean("gesture_triple_tap", v).commit() }
+    /** Shake SOS while Guardian Mode monitoring runs (off default). */
+    var gestureShakeEnabled: Boolean
+        get() = safeBoolean("gesture_shake")
+        set(v) { prefs.edit().putBoolean("gesture_shake", v).commit() }
+    /** Volume-down double/long press SOS via accessibility (off default). */
+    var gestureVolumeEnabled: Boolean
+        get() = safeBoolean("gesture_volume")
+        set(v) { prefs.edit().putBoolean("gesture_volume", v).commit() }
+    var handleSize: String
+        get() = com.vaishnav.safenet.domain.HandleConfigLogic.normalizeSize(safeString("handle_size"))
+        set(v) { prefs.edit().putString("handle_size",
+            com.vaishnav.safenet.domain.HandleConfigLogic.normalizeSize(v)).commit() }
+    var handleSide: String
+        get() = com.vaishnav.safenet.domain.HandleConfigLogic.normalizeSide(safeString("handle_side"))
+        set(v) { prefs.edit().putString("handle_side",
+            com.vaishnav.safenet.domain.HandleConfigLogic.normalizeSide(v)).commit() }
+    var handleHeight: String
+        get() = com.vaishnav.safenet.domain.HandleConfigLogic.normalizeHeight(safeString("handle_height"))
+        set(v) { prefs.edit().putString("handle_height",
+            com.vaishnav.safenet.domain.HandleConfigLogic.normalizeHeight(v)).commit() }
+    /** Gesture practice window end (epoch ms); practice sends no alert. */
+    var gesturePracticeUntilMs: Long
+        get() = safeLong("gesture_practice_until")
+        set(v) = prefs.edit().putLong("gesture_practice_until", v).apply()
+    var lastGestureTest: String
+        get() = safeString("last_gesture_test") ?: ""
+        set(v) = prefs.edit().putString("last_gesture_test", v).apply()
+    val gesturePracticeActive: Boolean
+        get() = gesturePracticeUntilMs > System.currentTimeMillis()
+
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
         set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }

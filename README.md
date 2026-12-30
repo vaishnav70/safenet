@@ -5,6 +5,23 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.0.0 (versionCode 15) — core freeze
+
+- **Wake-phrase beep suppressed:** notification/system/media streams are
+  muted only for the recognizer start/restart moment and restored;
+  longer listening sessions, silence backoff (1.5s→8s), on-device
+  recognition preferred. Only the wake phrase activates; other speech
+  is ignored. Vosk offline evaluated and deferred (~40 MB model +
+  ~10 MB lib + ~300 MB RAM on top of the MapLibre APK).
+- **Custom gestures (More → Custom gestures):** triple-tap handle
+  on/off, shake SOS, volume-down double/long press (accessibility key
+  filter, single press still lowers volume), floating handle
+  size/side/height, 60s practice mode (no alert), HyperOS setup steps
+  (Autostart, No battery restrictions, Accessibility, Full-screen).
+  Honest limit: some HyperOS builds block key events with screen off.
+- **UI contrast pass:** WCAG-AA-targeted text pairs light/dark,
+  >=48dp touch targets, animated cards, watermark overlap removed.
+
 ## Download the APK (no Android Studio needed)
 
 GitHub Actions builds the APK automatically on every push to `main`

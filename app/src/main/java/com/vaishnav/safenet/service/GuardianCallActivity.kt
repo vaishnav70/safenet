@@ -135,6 +135,7 @@ class GuardianCallActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
+        BeepSuppressor.restoreNow(this)
         handler.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (e: Exception) { /* ignore */ }
         try { recognizer?.destroy() } catch (e: Exception) { /* ignore */ }
@@ -541,11 +542,17 @@ class GuardianCallActivity : Activity() {
                 )
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    1800L
+                    3500L
                 )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L
+                )
+                // Prefer on-device recognition: no network, usually no beep.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 10)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
+            BeepSuppressor.muteBriefly(this)
             listening = true
             listeningSinceMs = System.currentTimeMillis()
             heardView.text = "Listening ($sessionLanguage)… say \"I am safe\" or \"madad\""
@@ -593,7 +600,9 @@ class GuardianCallActivity : Activity() {
                 try { recognizer?.destroy() } catch (e: Exception) { /* ignore */ }
                 recognizer = null
             }
-            scheduleRestart(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2_500 else 900)
+            scheduleRestart(
+                com.vaishnav.safenet.domain.RecognizerBackoff
+                    .errorDelayMs(consecutiveErrors.coerceAtLeast(1)))
         }
 
         override fun onResults(results: Bundle?) {
@@ -607,7 +616,7 @@ class GuardianCallActivity : Activity() {
                 VoiceStatusStore.setHeard(this@GuardianCallActivity, heard.first())
                 heardView.text = "Heard: \"${heard.first()}\""
             }
-            if (!handleAnswer(VoiceFuzzy.classifyAll(heard))) scheduleRestart(700)
+            if (!handleAnswer(VoiceFuzzy.classifyAll(heard))) scheduleRestart(1_800)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
