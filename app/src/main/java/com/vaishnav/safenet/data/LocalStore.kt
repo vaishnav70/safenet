@@ -168,6 +168,36 @@ class LocalStore(context: Context) {
     val gesturePracticeActive: Boolean
         get() = gesturePracticeUntilMs > System.currentTimeMillis()
 
+    // ---- 2.9.0 Silent Rescue Engine ----
+    /** Impact+inactivity / struggle detection while monitoring (on default). */
+    var silentRescueEnabled: Boolean
+        get() = safeBoolean("silent_rescue", true)
+        set(v) { prefs.edit().putBoolean("silent_rescue", v).commit() }
+    /** SHA-256 hashes only; plain PINs never stored. */
+    var safePinHash: String
+        get() = safeString("safe_pin_hash") ?: ""
+        set(v) { prefs.edit().putString("safe_pin_hash", v).commit() }
+    var duressPinHash: String
+        get() = safeString("duress_pin_hash") ?: ""
+        set(v) { prefs.edit().putString("duress_pin_hash", v).commit() }
+    /**
+     * Incident hidden by a duress PIN: screen looks cancelled, alert
+     * secretly continues. Cleared when the incident really ends.
+     */
+    var duressHiddenIncidentId: String
+        get() = safeString("duress_hidden_incident") ?: ""
+        set(v) { prefs.edit().putString("duress_hidden_incident", v).commit() }
+    /** Trigger of the pending silent/fall countdown (process-death resume). */
+    var pendingSilentTrigger: String
+        get() = safeString("pending_silent_trigger") ?: ""
+        set(v) = prefs.edit().putString("pending_silent_trigger", v).apply()
+    var journeyLastCheckInMs: Long
+        get() = safeLong("journey_last_checkin")
+        set(v) { prefs.edit().putLong("journey_last_checkin", v).commit() }
+    var journeyCheckInAlertedId: String
+        get() = safeString("journey_checkin_alerted") ?: ""
+        set(v) { prefs.edit().putString("journey_checkin_alerted", v).commit() }
+
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
         set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }

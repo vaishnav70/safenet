@@ -5,6 +5,24 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 2.9.0 (versionCode 25) - Silent Rescue Engine
+
+Scenario: user cannot say "help" (mouth covered, hit, knocked down,
+phone in pocket). No voice needed:
+- **Impact + inactivity:** hard impact >3g (no free-fall needed) starts a
+  discreet 20s countdown; no cancel + no movement -> automatic SOS
+  guardian chain. Sustained movement (got up) cancels silently.
+- **Struggle pattern:** sustained erratic jerks start a Guardian Call
+  check; silence escalates to takeover.
+- **Duress PIN:** second PIN that looks like it cancels (screen says
+  stood down) while the alert secretly stays active and guardians keep
+  being contacted. Set safe + duress PINs in More (stored hashed).
+- **Journey check-in miss:** expected arrival + 5 min with no check-in
+  alerts guardians automatically, once per journey.
+- **Honest armed status:** Home Iris card states exactly what is armed /
+  not armed / may-not-be-armed (stale heartbeat), never false "protected".
+Heuristics only; runs while monitoring is visibly on. Phone test pending.
+
 ## 2.5.0 (versionCode 21) - safer escalation + reliability (AI team)
 
 - **Automatic escalation opt-in, OFF by default** (More -> Privacy &

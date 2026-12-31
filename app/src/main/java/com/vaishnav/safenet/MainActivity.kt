@@ -977,8 +977,13 @@ private fun HomeScreen(
     val guardians = remember { mutableStateListOf<Guardian>().apply { addAll(app.localStore.guardians()) } }
     val incidents = remember { mutableStateListOf<Incident>().apply { addAll(app.localStore.incidents()) } }
     var activeIncident by remember {
-        mutableStateOf(incidents.firstOrNull { it.status != "stood_down" && it.status != "closed" })
+        mutableStateOf(incidents.firstOrNull {
+            it.status != "stood_down" && it.status != "closed" &&
+                it.id != app.localStore.duressHiddenIncidentId
+        })
     }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var pinEntry by remember { mutableStateOf("") }
     var guardianCallRunning by remember { mutableStateOf(false) }
     val dispatchRecords = remember { mutableStateListOf<DispatchRecord>() }
     var fallDeadlineMs by remember { mutableStateOf(app.localStore.pendingFallDeadlineMs) }
@@ -1044,7 +1049,8 @@ private fun HomeScreen(
             if (latest.size != incidents.size || latest.firstOrNull()?.id != incidents.firstOrNull()?.id) {
                 incidents.clear(); incidents.addAll(latest)
                 activeIncident = latest.firstOrNull {
-                    it.status != "stood_down" && it.status != "closed"
+                    it.status != "stood_down" && it.status != "closed" &&
+                        it.id != app.localStore.duressHiddenIncidentId
                 }
             }
             val inc = activeIncident
@@ -1153,6 +1159,61 @@ private fun HomeScreen(
         guardianCallRunning = false
         if (app.localStore.activeJourney() == null) JourneyService.stop(context)
         status = "Incident stood down. Glad you are safe."
+    }
+
+    if (showPinDialog) {
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false; pinEntry = "" },
+            title = { Text("Enter PIN to stand down") },
+            text = {
+                Column {
+                    Text("Enter your PIN to cancel this alert.")
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        pinEntry, { pinEntry = it.filter { c -> c.isDigit() }.take(8) },
+                        label = { Text("PIN") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val verdict = com.vaishnav.safenet.domain.DuressPinLogic.verdict(
+                        pinEntry, app.localStore.safePinHash, app.localStore.duressPinHash)
+                    val inc = activeIncident
+                    showPinDialog = false
+                    pinEntry = ""
+                    when (verdict) {
+                        com.vaishnav.safenet.domain.PinVerdict.SAFE,
+                        com.vaishnav.safenet.domain.PinVerdict.NOT_SET -> {
+                            app.localStore.duressHiddenIncidentId = ""
+                            standDown("User confirmed safe (PIN)")
+                        }
+                        com.vaishnav.safenet.domain.PinVerdict.DURESS -> {
+                            // Looks cancelled; alert secretly stays active and
+                            // the guardian chain keeps running in the service.
+                            if (inc != null) {
+                                app.localStore.duressHiddenIncidentId = inc.id
+                                app.localStore.addTimeline(
+                                    inc.id, "Stand-down recorded on this phone.")
+                            }
+                            activeIncident = null
+                            guardianCallRunning = false
+                            status = com.vaishnav.safenet.domain.DuressPinLogic
+                                .FAKE_CANCELLED_TEXT
+                        }
+                        com.vaishnav.safenet.domain.PinVerdict.WRONG ->
+                            status = "Wrong PIN — alert is still active."
+                    }
+                }) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false; pinEntry = "" }) {
+                    Text("Back")
+                }
+            }
+        )
     }
 
     if (showFullMap && fix != null) {
@@ -1875,8 +1936,14 @@ private fun HomeScreen(
                 }
                 if (guardians.isEmpty()) Text("No guardians added yet. Add them in the Circle tab.", color = Danger)
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { standDown("User confirmed safe") },
-                    modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    if (app.localStore.safePinHash.isNotBlank() ||
+                        app.localStore.duressPinHash.isNotBlank()) {
+                        showPinDialog = true
+                    } else {
+                        standDown("User confirmed safe")
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.CheckCircle, null); Spacer(Modifier.size(8.dp))
                     Text("I am safe — stand down")
                 }
@@ -1957,7 +2024,9 @@ private fun IrisAgentCard(
     }
     val store = app.localStore
     val guardianModeOn = remember(tick) {
-        store.guardianModeEnabled && (store.voiceTriggerConsent || store.fallDetectionConsent)
+        store.guardianModeEnabled && (store.voiceTriggerConsent ||
+            store.fallDetectionConsent || store.silentRescueEnabled ||
+            store.gestureShakeEnabled)
     }
     val voiceStatus = remember(tick) {
         runCatching {
@@ -2083,6 +2152,24 @@ private fun IrisAgentCard(
             if (queueCount > 0) StatusChip("Sync queue: $queueCount", Amber)
         }
         Spacer(Modifier.height(8.dp))
+        val (armedHeadline, armedDetail) = remember(tick) {
+            com.vaishnav.safenet.domain.ArmedStatusLogic.line(
+                monitoringExpected = monitoringExpected,
+                heartbeatFresh = !needsRearm,
+                fallOn = store.fallDetectionConsent,
+                shakeOn = store.gestureShakeEnabled,
+                silentRescueOn = store.silentRescueEnabled,
+                voiceOn = store.voiceTriggerConsent,
+                journeyActive = journey != null,
+                takeoverActive = activeIncident)
+        }
+        Text(
+            "$armedHeadline — $armedDetail",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (armedHeadline == "Armed") Mint else Danger,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(4.dp))
         Text(
             armedHealthLine,
             style = MaterialTheme.typography.bodyMedium,
@@ -3245,6 +3332,8 @@ private fun JourneyScreen(app: SafeNetApp, session: Session) {
                         val j = Journey(UUID.randomUUID().toString(), destination.trim(), mins,
                             System.currentTimeMillis())
                         app.localStore.saveJourney(j)
+                        app.localStore.journeyLastCheckInMs = 0L
+                        app.localStore.journeyCheckInAlertedId = ""
                         journey = j
                         JourneyService.start(context, j.id, null,
                             "Journey to ${j.destination} · expected ${j.expectedMinutes} min")
@@ -3287,6 +3376,21 @@ private fun JourneyScreen(app: SafeNetApp, session: Session) {
                 } else {
                     Text("${-overdue} min remaining. Stay safe.")
                 }
+                Text(
+                    "Check-in: if expected time + 5 min passes with no check-in, " +
+                        "Iris alerts your guardians automatically — even if you " +
+                        "cannot touch the phone.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        app.localStore.journeyLastCheckInMs =
+                            System.currentTimeMillis()
+                        notice = "Checked in ✓ Guardians will not be alerted " +
+                            "for this arrival time."
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text("Check in — I am okay, running late") }
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {
@@ -3554,6 +3658,9 @@ private fun MoreScreen(
     var autoEscalation by remember {
         mutableStateOf(app.localStore.autoEscalationChainEnabled) }
     var fallConsent by remember { mutableStateOf(app.localStore.fallDetectionConsent) }
+    var silentRescue by remember { mutableStateOf(app.localStore.silentRescueEnabled) }
+    var safePin by remember { mutableStateOf("") }
+    var duressPin by remember { mutableStateOf("") }
     var triggerPhrase by remember { mutableStateOf(app.localStore.triggerPhrase) }
     var displayName by remember { mutableStateOf(app.localStore.displayName) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -3758,10 +3865,61 @@ private fun MoreScreen(
                 })
             }
             Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Silent Rescue (cannot speak)", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Hard impact (>3g) + 20s stillness + no cancel alerts " +
+                            "guardians automatically. Struggle-like movement " +
+                            "starts a Guardian check; silence escalates. " +
+                            "Runs only while monitoring is visibly on.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(silentRescue, {
+                    silentRescue = it; app.localStore.silentRescueEnabled = it
+                    notice = "Saved ✓ Silent Rescue " + if (it) "on." else "off."
+                })
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Stand-down PIN + duress PIN", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Safe PIN really cancels an alert. Duress PIN looks like it " +
+                    "cancels — screen says stood down — but the alert secretly " +
+                    "stays active and guardians keep being contacted. Use it if " +
+                    "someone forces you to cancel. PINs are stored hashed only.",
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(safePin, { safePin = it.filter { c -> c.isDigit() }.take(8) },
+                label = { Text("Safe PIN (4-8 digits)") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(duressPin, { duressPin = it.filter { c -> c.isDigit() }.take(8) },
+                label = { Text("Duress PIN (different)") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = {
+                val logic = com.vaishnav.safenet.domain.DuressPinLogic
+                notice = when {
+                    !logic.isValidPin(safePin) || !logic.isValidPin(duressPin) ->
+                        "Both PINs must be 4-8 digits."
+                    safePin == duressPin -> "Duress PIN must be different from safe PIN."
+                    else -> {
+                        app.localStore.safePinHash = logic.hash(safePin)
+                        app.localStore.duressPinHash = logic.hash(duressPin)
+                        safePin = ""; duressPin = ""
+                        "Saved ✓ PINs set. Memorise both — duress PIN is your secret cancel."
+                    }
+                }
+            }) { Text("Save PINs") }
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
-                    if (!fallConsent && !voiceConsent) {
-                        notice = "Turn on fall detection and/or voice trigger first."
+                    if (!fallConsent && !voiceConsent && !silentRescue) {
+                        notice = "Turn on fall detection, voice trigger and/or Silent Rescue first."
                         return@Button
                     }
                     if (!hasLocationPermission(context)) {

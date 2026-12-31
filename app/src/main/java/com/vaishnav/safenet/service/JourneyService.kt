@@ -46,7 +46,11 @@ import com.vaishnav.safenet.domain.FallDetector
 import com.vaishnav.safenet.domain.FallEvent
 import com.vaishnav.safenet.domain.FallTakeoverLogic
 import com.vaishnav.safenet.domain.GuardianContactLogic
+import com.vaishnav.safenet.domain.ImpactEvent
+import com.vaishnav.safenet.domain.ImpactInactivityDetector
 import com.vaishnav.safenet.domain.IncidentLevel
+import com.vaishnav.safenet.domain.JourneyCheckInLogic
+import com.vaishnav.safenet.domain.StruggleDetector
 import com.vaishnav.safenet.domain.IncidentLogic
 import com.vaishnav.safenet.domain.RecognizerBackoff
 import com.vaishnav.safenet.domain.ShakeDetector
@@ -133,6 +137,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private var consecutiveRecognizerErrors = 0
     private var consecutiveSilenceErrors = 0
     private val shakeDetector = ShakeDetector()
+    // 2.9.0 Silent Rescue: impact+stillness and struggle patterns.
+    private val impactDetector = ImpactInactivityDetector()
+    private val struggleDetector = StruggleDetector()
     private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
@@ -477,14 +484,16 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     .HEARTBEAT_INTERVAL_MS)
                 if (!foregroundStarted) break
                 store.monitoringHeartbeatAtMs = System.currentTimeMillis()
+                mainHandler.post { checkJourneyCheckInMiss() }
             }
         }
     }
 
     // -------------------------------------------------------- fall detection
     private fun startFallDetectionIfConsented() {
-        // Accelerometer serves fall detection and/or shake SOS (2.0.0).
-        if (!store.fallDetectionConsent && !store.gestureShakeEnabled) return
+        // Accelerometer serves fall, shake SOS, Silent Rescue (2.9.0).
+        if (!store.fallDetectionConsent && !store.gestureShakeEnabled &&
+            !store.silentRescueEnabled) return
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accelerometer = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
         sensorManager = sm
@@ -493,11 +502,30 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
-        if (!store.fallDetectionConsent && !store.gestureShakeEnabled) {
+        if (!store.fallDetectionConsent && !store.gestureShakeEnabled &&
+            !store.silentRescueEnabled) {
             sensorManager?.unregisterListener(this)
             return
         }
         val now = System.currentTimeMillis()
+        if (store.silentRescueEnabled && !takeoverActive) {
+            when (impactDetector.onSample(
+                event.values[0], event.values[1], event.values[2], now)) {
+                ImpactEvent.IMPACT_PENDING -> onSilentImpact()
+                ImpactEvent.CLEARED_BY_MOVEMENT -> {
+                    if (store.pendingSilentTrigger == "silent_impact") {
+                        cancelFallCountdown(
+                            "Movement after impact — silent alert cancelled, no incident.")
+                    }
+                }
+                ImpactEvent.NONE -> { /* stillness is proven by absence */ }
+            }
+            if (struggleDetector.onSample(
+                    event.values[0], event.values[1], event.values[2], now)) {
+                onStrugglePattern()
+                return
+            }
+        }
         if (store.gestureShakeEnabled && !takeoverActive &&
             shakeDetector.onSample(event.values[0], event.values[1], event.values[2], now)
         ) {
@@ -515,6 +543,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
 
     private fun onFallSuspected() {
         if (fallCountdownJob?.isActive == true || takeoverActive) return
+        store.pendingSilentTrigger = ""
         val deadline = System.currentTimeMillis() + FALL_COUNTDOWN_MS
         store.pendingFallDeadlineMs = deadline
         var message = "Possible fall detected. Tap or say 'I am safe' within " +
@@ -541,6 +570,78 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 "within 30 seconds. Otherwise Iris will alert your guardians."
         )
         scheduleFallExpiry(deadline)
+    }
+
+    /**
+     * 2.9.0 Silent Rescue impact: hard hit (>3g) then stillness. 20s
+     * discreet countdown (vibration + neutral screen, no loud voice by
+     * default); no cancel and no movement -> automatic SOS chain via the
+     * same takeover coordinator as every other trigger.
+     */
+    private fun onSilentImpact() {
+        if (fallCountdownJob?.isActive == true || takeoverActive) return
+        if (store.gesturePracticeActive) {
+            store.lastGestureTest = "Impact detected ✓ (practice - no alert sent)"
+            store.lastAutoTrigger = store.lastGestureTest
+            return
+        }
+        val deadline = System.currentTimeMillis() + SILENT_IMPACT_COUNTDOWN_MS
+        store.pendingFallDeadlineMs = deadline
+        store.pendingSilentTrigger = "silent_impact"
+        store.lastAutoTrigger = "Hard impact detected. If you are safe, tap " +
+            "'I am safe' within 20 seconds. No response + no movement " +
+            "alerts your guardians automatically."
+        sendBroadcast(Intent(ACTION_FALL_SUSPECTED).setPackage(packageName))
+        runCatching {
+            getSystemService(Vibrator::class.java)?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300), -1))
+        }
+        acquireWakeLock(SILENT_IMPACT_COUNTDOWN_MS + 60_000L)
+        getSystemService(NotificationManager::class.java)
+            .notify(ALERT_NOTIF_ID, buildFallNotification(deadline))
+        refreshNotification()
+        launchGuardianCallActivity(CALL_MODE_FALL)
+        listenMode = ListenMode.FALL_ANSWER
+        // Discreet by default: speak() is gated by discreet mode.
+        speak("Impact detected. Tap I am safe if you are okay.")
+        scheduleFallExpiry(deadline)
+    }
+
+    /**
+     * 2.9.0 struggle pattern: sustained erratic jerks. Guardian Call check
+     * first — if the user cannot answer (mouth covered), silence escalates
+     * to takeover through the existing Guardian Call path.
+     */
+    private fun onStrugglePattern() {
+        if (takeoverActive || fallCountdownJob?.isActive == true) return
+        if (store.gesturePracticeActive) {
+            store.lastGestureTest = "Struggle pattern detected ✓ (practice - no alert)"
+            store.lastAutoTrigger = store.lastGestureTest
+            return
+        }
+        store.lastAutoTrigger = "Struggle-like movement detected. Iris is checking on you."
+        startGuardianCallCheck()
+    }
+
+    /**
+     * 2.9.0 journey check-in miss: expected arrival + 5 min grace with no
+     * check-in -> L2 SOS chain, once per journey. Works even if the phone
+     * never showed impact/struggle (taken, switched silent, left behind).
+     */
+    private fun checkJourneyCheckInMiss() {
+        if (takeoverActive) return
+        val j = store.activeJourney() ?: return
+        if (store.journeyCheckInAlertedId == j.id) return
+        if (!JourneyCheckInLogic.missedCheckIn(
+                j.startedAtMs, j.expectedArrivalMs,
+                store.journeyLastCheckInMs, System.currentTimeMillis())) return
+        store.journeyCheckInAlertedId = j.id
+        store.lastAutoTrigger =
+            "Journey check-in missed — alerting your guardians."
+        startTakeover(
+            IncidentLevel.L2, "journey_checkin_missed",
+            "Safe Journey to ${j.destination}: expected arrival passed, " +
+                "no check-in within 5 minutes. Iris is taking over.")
     }
 
     /** Shake SOS: Guardian Call check first (false shakes stay safe). */
@@ -572,12 +673,22 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             )
             if (decision == FallCountdownDecision.TAKEOVER) {
                 store.pendingFallDeadlineMs = 0L
+                val silent = store.pendingSilentTrigger == "silent_impact"
+                store.pendingSilentTrigger = ""
                 mainHandler.post {
-                    startTakeover(
-                        IncidentLevel.L3, "fall",
-                        "Possible fall detected; no 'I am safe' response in 30 seconds. " +
-                            "Iris is taking over."
-                    )
+                    if (silent) {
+                        startTakeover(
+                            IncidentLevel.L3, "silent_impact",
+                            "Hard impact detected, then 20 seconds of inactivity " +
+                                "with no cancel. User may be unable to speak. " +
+                                "Iris is taking over.")
+                    } else {
+                        startTakeover(
+                            IncidentLevel.L3, "fall",
+                            "Possible fall detected; no 'I am safe' response in 30 seconds. " +
+                                "Iris is taking over."
+                        )
+                    }
                 }
             }
         }
@@ -599,9 +710,13 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             }
             FallCountdownDecision.TAKEOVER -> {
                 store.pendingFallDeadlineMs = 0L
+                val silent = store.pendingSilentTrigger == "silent_impact"
+                store.pendingSilentTrigger = ""
                 startTakeover(
-                    IncidentLevel.L3, "fall",
-                    "Possible fall countdown expired with no safe response. Iris is taking over."
+                    IncidentLevel.L3,
+                    if (silent) "silent_impact" else "fall",
+                    if (silent) "Impact countdown expired: inactivity, no cancel. Iris is taking over."
+                    else "Possible fall countdown expired with no safe response. Iris is taking over."
                 )
             }
             else -> {
@@ -616,6 +731,8 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     private fun cancelFallCountdown(message: String) {
         fallCountdownJob?.cancel()
         store.pendingFallDeadlineMs = 0L
+        store.pendingSilentTrigger = ""
+        impactDetector.reset()
         store.lastAutoTrigger = message
         fallDetector.reset()
         if (!takeoverActive) releaseWakeLock()
@@ -1861,6 +1978,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         const val CALL_MODE_TAKEOVER = "takeover"
 
         const val FALL_COUNTDOWN_MS = 30_000L
+        const val SILENT_IMPACT_COUNTDOWN_MS = 20_000L
         const val GUARDIAN_CALL_WINDOW_MS = 45_000L
 
         private const val NOTIF_ID = 1001
