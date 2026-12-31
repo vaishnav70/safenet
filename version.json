@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.9.0 Silent Rescue Engine: hard impact >3g + 20s inactivity + no cancel auto SOS chain (mouth covered / knocked down, no need to say help); struggle pattern starts Guardian check, silence escalates; duress PIN looks cancelled but alert secretly stays active; journey check-in missed (expected +5 min) alerts guardians; honest armed status line. Set PINs in More. Phone test pending.",
-  "versionCode": 25,
-  "versionName": "2.9.0"
+  "changelog": "SafeNet 3.0.0 Iris Monitor: risk bands GREEN/YELLOW/ORANGE/RED from impact, fall, inactivity, struggle, route stop, check-in miss, battery; ORANGE/RED alert ALL guardians in parallel with pre-filled incident packet (location age, battery, trigger); Watch Me 15 min - no check-in escalates; honest risk line on Home. Control stays with her, Iris monitors in parallel. Phone test pending.",
+  "versionCode": 26,
+  "versionName": "3.0.0"
 }

@@ -2205,6 +2205,37 @@ private fun IrisAgentCard(
                 "is connected.",
             style = MaterialTheme.typography.bodySmall, color = mutedColor()
         )
+        // 3.0.0 Iris Monitor risk band + Watch Me (control with her).
+        if (store.irisRiskLine.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(store.irisRiskLine, style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    store.irisRiskLine.contains("RED") ||
+                        store.irisRiskLine.contains("ORANGE") -> Danger
+                    store.irisRiskLine.contains("YELLOW") -> Amber
+                    else -> Mint
+                })
+        }
+        Spacer(Modifier.height(8.dp))
+        val watchUntil = store.watchMeUntilMs
+        if (com.vaishnav.safenet.domain.WatchMeLogic.active(watchUntil, now)) {
+            Text("Watch Me ON — Iris checks in within " +
+                "${com.vaishnav.safenet.domain.WatchMeLogic.minutesLeft(watchUntil, now)} min. " +
+                "No check-in = guardians alerted in parallel.",
+                style = MaterialTheme.typography.bodyMedium, color = Amber,
+                fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Button(onClick = { store.watchMeUntilMs = 0L },
+                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("I am safe — end Watch Me") }
+        } else {
+            OutlinedButton(onClick = {
+                store.watchMeUntilMs = now + 15 * 60_000L
+                JourneyService.startMonitoring(context)
+            }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Watch Me for 15 min — I feel uneasy") }
+        }
         if (!guardianModeOn) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(

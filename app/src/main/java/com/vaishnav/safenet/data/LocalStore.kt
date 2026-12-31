@@ -198,6 +198,20 @@ class LocalStore(context: Context) {
         get() = safeString("journey_checkin_alerted") ?: ""
         set(v) { prefs.edit().putString("journey_checkin_alerted", v).commit() }
 
+    // ---- 3.0.0 Iris Monitor ----
+    var watchMeUntilMs: Long
+        get() = safeLong("watch_me_until")
+        set(v) { prefs.edit().putLong("watch_me_until", v).commit() }
+    var watchMeAlertedUntilMs: Long
+        get() = safeLong("watch_me_alerted_until")
+        set(v) { prefs.edit().putLong("watch_me_alerted_until", v).commit() }
+    var irisRiskLine: String
+        get() = safeString("iris_risk_line") ?: ""
+        set(v) = prefs.edit().putString("iris_risk_line", v).apply()
+    var incidentPacket: String
+        get() = safeString("incident_packet") ?: ""
+        set(v) = prefs.edit().putString("incident_packet", v).apply()
+
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
         set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }

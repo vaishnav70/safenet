@@ -5,6 +5,9 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 3.0.0 (versionCode 26) - Iris Monitor
+Risk bands GREEN/YELLOW/ORANGE/RED fuse impact, fall, inactivity, struggle, route stop/deviation, check-in miss and battery. ORANGE/RED alert ALL guardians in parallel with a pre-filled incident packet. Watch Me (15 min): no check-in escalates. Honest risk line on Home; score is a heuristic, not proof of attack.
+
 ## 2.9.0 (versionCode 25) - Silent Rescue Engine
 
 Scenario: user cannot say "help" (mouth covered, hit, knocked down,

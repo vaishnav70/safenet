@@ -140,6 +140,10 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
     // 2.9.0 Silent Rescue: impact+stillness and struggle patterns.
     private val impactDetector = ImpactInactivityDetector()
     private val struggleDetector = StruggleDetector()
+    // 3.0.0 Iris Monitor signal timestamps.
+    private var lastImpactAtMs = 0L
+    private var lastStruggleAtMs = 0L
+    private var lastFallAtMs = 0L
     private var recognizerLanguage = "hi-IN"
     private var listenMode = ListenMode.WAKE
     private var lastWakeTriggerAtMs = 0L
@@ -484,7 +488,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                     .HEARTBEAT_INTERVAL_MS)
                 if (!foregroundStarted) break
                 store.monitoringHeartbeatAtMs = System.currentTimeMillis()
-                mainHandler.post { checkJourneyCheckInMiss() }
+                mainHandler.post { checkJourneyCheckInMiss(); evaluateIrisMonitor() }
             }
         }
     }
@@ -511,7 +515,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         if (store.silentRescueEnabled && !takeoverActive) {
             when (impactDetector.onSample(
                 event.values[0], event.values[1], event.values[2], now)) {
-                ImpactEvent.IMPACT_PENDING -> onSilentImpact()
+                ImpactEvent.IMPACT_PENDING -> { lastImpactAtMs = now; onSilentImpact() }
                 ImpactEvent.CLEARED_BY_MOVEMENT -> {
                     if (store.pendingSilentTrigger == "silent_impact") {
                         cancelFallCountdown(
@@ -536,7 +540,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
         val result = fallDetector.onSample(
             event.values[0], event.values[1], event.values[2], now
         )
-        if (result == FallEvent.FALL_SUSPECTED) onFallSuspected()
+        if (result == FallEvent.FALL_SUSPECTED) { lastFallAtMs = now; onFallSuspected() }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) { /* not used */ }
@@ -619,6 +623,7 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             store.lastAutoTrigger = store.lastGestureTest
             return
         }
+        lastStruggleAtMs = System.currentTimeMillis()
         store.lastAutoTrigger = "Struggle-like movement detected. Iris is checking on you."
         startGuardianCallCheck()
     }
@@ -628,6 +633,62 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
      * check-in -> L2 SOS chain, once per journey. Works even if the phone
      * never showed impact/struggle (taken, switched silent, left behind).
      */
+    /**
+     * 3.0.0 Iris Monitor: fuse signals into risk band, pre-fill packet,
+     * Watch Me expiry escalates. Orange/red parallel alert happens via
+     * takeover dispatch to ALL guardians (not chain-waiting).
+     */
+    private fun evaluateIrisMonitor() {
+        val now = System.currentTimeMillis()
+        val j = store.activeJourney()
+        val fix = store.lastFix()
+        val battery = runCatching {
+            val bm = getSystemService(android.os.BatteryManager::class.java)
+            bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        }.getOrDefault(-1)
+        val overdueMin = if (j != null) j.minutesOverdue(now).coerceAtLeast(0) else 0L
+        val signals = com.vaishnav.safenet.domain.IrisSignals(
+            impactPending = now - lastImpactAtMs < 60_000 && lastImpactAtMs > 0,
+            fallSuspected = now - lastFallAtMs < 60_000 && lastFallAtMs > 0,
+            inactivitySec = if (lastImpactAtMs > 0 && store.pendingFallDeadlineMs > 0)
+                ((now - lastImpactAtMs) / 1000).coerceAtLeast(0) else 0,
+            struggle = now - lastStruggleAtMs < 60_000 && lastStruggleAtMs > 0,
+            routeDeviation = j != null && overdueMin > 0,
+            unexpectedStopMin = if (j != null && fix != null)
+                ((now - fix.atMs) / 60_000L).coerceAtLeast(0) else 0,
+            checkInOverdueMin = overdueMin,
+            batteryPct = battery,
+            watchMeActive = com.vaishnav.safenet.domain.WatchMeLogic
+                .active(store.watchMeUntilMs, now),
+            takeoverActive = takeoverActive
+        )
+        val risk = com.vaishnav.safenet.domain.IrisMonitorLogic.evaluate(signals)
+        store.irisRiskLine = com.vaishnav.safenet.domain.IrisMonitorLogic
+            .bandLine(risk) + " " + risk.action
+        // Packet always pre-filled so sending is instant.
+        store.incidentPacket = com.vaishnav.safenet.domain.IrisMonitorLogic
+            .incidentPacket(
+                trigger = store.lastAutoTrigger.ifBlank { "Iris Monitor" },
+                band = risk.band, score = risk.score,
+                lat = fix?.lat, lng = fix?.lng,
+                fixAgeMin = fix?.let { ((now - it.atMs) / 60_000L).coerceAtLeast(0) },
+                batteryPct = battery,
+                guardianNames = store.guardians().sortedBy { it.priority }.map { it.name },
+                timeText = java.text.SimpleDateFormat("dd MMM, hh:mm a",
+                    java.util.Locale.ENGLISH).format(java.util.Date(now)))
+        // Watch Me expiry with no check-in = escalate (once per window).
+        if (!takeoverActive &&
+            com.vaishnav.safenet.domain.WatchMeLogic.expired(store.watchMeUntilMs, now) &&
+            store.watchMeAlertedUntilMs != store.watchMeUntilMs) {
+            store.watchMeAlertedUntilMs = store.watchMeUntilMs
+            store.lastAutoTrigger =
+                "Watch Me time over, no check-in — Iris is alerting your guardians."
+            startTakeover(IncidentLevel.L2, "watch_me_expired",
+                "Watch Me window ended with no 'I am safe' check-in. " +
+                    "Iris is taking over and alerting all guardians in parallel.")
+        }
+    }
+
     private fun checkJourneyCheckInMiss() {
         if (takeoverActive) return
         val j = store.activeJourney() ?: return
