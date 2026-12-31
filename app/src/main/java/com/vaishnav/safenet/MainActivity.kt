@@ -3696,7 +3696,7 @@ private fun MoreScreen(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Automatic guardian escalation (optional)",
+                    Text("Automatic guardian call chain (ON by default)",
                         fontWeight = FontWeight.SemiBold)
                     Text(
                         com.vaishnav.safenet.domain.GuardianEscalationLogic
@@ -3850,6 +3850,49 @@ private fun MoreScreen(
         }
         VoiceEnrollmentSection(app) { notice = it }
         WhatsAppAutoSection(app) { notice = it }
+        SectionCard("Noise band / watch test") {
+            var bandStatus by remember { mutableStateOf("Tap Check band") }
+            Text(com.vaishnav.safenet.domain.BandLogic.HONEST_LIMIT,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(bandStatus, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    bandStatus = runCatching {
+                        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE)
+                            as android.bluetooth.BluetoothManager
+                        val adapter = bm.adapter
+                        val names = try {
+                            adapter?.bondedDevices?.mapNotNull { it.name } ?: emptyList()
+                        } catch (e: SecurityException) { emptyList() }
+                        com.vaishnav.safenet.domain.BandLogic.statusLine(
+                            names, adapter?.isEnabled == true) +
+                        "\nMotion sensors: " +
+                        (context.getSystemService(Context.SENSOR_SERVICE)
+                            as android.hardware.SensorManager)
+                            .getSensorList(android.hardware.Sensor.TYPE_ALL).size +
+                        " sensors on this phone (shake 4x uses accelerometer)."
+                    }.getOrElse { "Band check failed: ${it.message}" }
+                }) { Text("Check band") }
+                OutlinedButton(onClick = {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                        as NotificationManager
+                    val ch = android.app.NotificationChannel("band_test",
+                        "SafeNet band test", NotificationManager.IMPORTANCE_HIGH)
+                    nm.createNotificationChannel(ch)
+                    nm.notify(2801, android.app.Notification.Builder(context, "band_test")
+                        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                        .setContentTitle("SafeNet test")
+                        .setContentText("If your Noise band shows this, mirroring works ✓")
+                        .build())
+                    notice = "Test notification sent - check your band (NoiseFit app notifications ON)."
+                }) { Text("Send test to band") }
+            }
+            Text(com.vaishnav.safenet.domain.BandLogic.heartRateLine(null),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 8.dp))
+        }
         SectionCard("Offline map pack · Drive / Google Maps") {
             Text("No map billing: SafeNet map is free (OSM/CARTO). Save the " +
                 "downloaded area as a zip pack to Drive, import it on another " +

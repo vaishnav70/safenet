@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 2.7.0 P0 audit fix: every SOS trigger (triple-tap, Guardian Call madad/silence, tile, widget, voice, fall) through one takeover/dispatch coordinator; ack race check before each guardian; honest local ack wording; tile/widget honest failure. Opt-in chain kept. Same signing key.",
-  "versionCode": 23,
-  "versionName": "2.7.0"
+  "changelog": "SafeNet 2.8.0: automatic guardian call chain ON by default G1 30s no ack -> G2 -> G3, none ack -> bhaiya reassurance Ha behan main yahan hoon only then; shake 4x SOS on by default; Noise band test card Bluetooth status, test notification mirroring, Health Connect heart-rate honesty. Opt-out in More.",
+  "versionCode": 24,
+  "versionName": "2.8.0"
 }

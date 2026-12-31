@@ -120,7 +120,7 @@ class LocalStore(context: Context) {
      * On = dial next guardian after 30s without acknowledgement.
      */
     var autoEscalationChainEnabled: Boolean
-        get() = safeBoolean("auto_escalation_chain")
+        get() = safeBoolean("auto_escalation_chain", true)
         set(v) { prefs.edit().putBoolean("auto_escalation_chain", v).commit() }
     /** 2.5.0 monitoring heartbeat: service-alive proof for armed health. */
     var monitoringHeartbeatAtMs: Long
@@ -140,7 +140,7 @@ class LocalStore(context: Context) {
         set(v) { prefs.edit().putBoolean("gesture_triple_tap", v).commit() }
     /** Shake SOS while Guardian Mode monitoring runs (off default). */
     var gestureShakeEnabled: Boolean
-        get() = safeBoolean("gesture_shake")
+        get() = safeBoolean("gesture_shake", true)
         set(v) { prefs.edit().putBoolean("gesture_shake", v).commit() }
     /** Volume-down double/long press SOS via accessibility (off default). */
     var gestureVolumeEnabled: Boolean
