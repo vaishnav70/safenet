@@ -660,7 +660,15 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
             batteryPct = battery,
             watchMeActive = com.vaishnav.safenet.domain.WatchMeLogic
                 .active(store.watchMeUntilMs, now),
-            takeoverActive = takeoverActive
+            takeoverActive = takeoverActive,
+            heartRateBpm = if (now - store.watchHeartRateAtMs < 300_000 &&
+                store.watchHeartRateAtMs > 0) store.watchHeartRateBpm else 0,
+            heartRateSpike = com.vaishnav.safenet.domain.UniversalWatchLogic
+                .isSpike(com.vaishnav.safenet.domain.UniversalWatchLogic
+                    .decodeHistory(store.watchBpmHistoryCsv)
+                    .dropLast(1), store.watchHeartRateBpm) &&
+                now - store.watchHeartRateAtMs < 300_000,
+            childMode = store.childModeEnabled
         )
         val risk = com.vaishnav.safenet.domain.IrisMonitorLogic.evaluate(signals)
         store.irisRiskLine = com.vaishnav.safenet.domain.IrisMonitorLogic
@@ -675,7 +683,9 @@ class JourneyService : Service(), LocationListener, SensorEventListener {
                 batteryPct = battery,
                 guardianNames = store.guardians().sortedBy { it.priority }.map { it.name },
                 timeText = java.text.SimpleDateFormat("dd MMM, hh:mm a",
-                    java.util.Locale.ENGLISH).format(java.util.Date(now)))
+                    java.util.Locale.ENGLISH).format(java.util.Date(now)),
+                heartRateBpm = if (now - store.watchHeartRateAtMs < 300_000)
+                    store.watchHeartRateBpm else 0)
         // Watch Me expiry with no check-in = escalate (once per window).
         if (!takeoverActive &&
             com.vaishnav.safenet.domain.WatchMeLogic.expired(store.watchMeUntilMs, now) &&

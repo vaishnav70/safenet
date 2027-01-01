@@ -30,7 +30,12 @@ data class IrisSignals(
     val checkInOverdueMin: Long = 0,
     val batteryPct: Int = -1,
     val watchMeActive: Boolean = false,
-    val takeoverActive: Boolean = false
+    val takeoverActive: Boolean = false,
+    /** 3.1.0 Universal Watch: fresh BPM (0 = none/stale). */
+    val heartRateBpm: Int = 0,
+    val heartRateSpike: Boolean = false,
+    /** 3.1.0 Child Mode: parent control, lower thresholds. */
+    val childMode: Boolean = false
 )
 
 data class RiskResult(
@@ -56,10 +61,17 @@ object IrisMonitorLogic {
         if (s.unexpectedStopMin >= 10) { score += 15; reasons += "unexpected stop ${s.unexpectedStopMin} min" }
         if (s.watchMeActive) { score += 10; reasons += "Watch Me on" }
         if (s.batteryPct in 0..15) { score += 10; reasons += "battery ${s.batteryPct}%" }
+        // Heartbeat is supporting only: alone it can reach YELLOW,
+        // never ORANGE. With impact/struggle it speeds escalation.
+        val hrPoints = UniversalWatchLogic.bpmRiskPoints(s.heartRateBpm)
+        if (hrPoints > 0) { score += hrPoints
+            reasons += "heart rate ${s.heartRateBpm} bpm" }
+        if (s.heartRateSpike) { score += 10; reasons += "heart-rate spike" }
+        if (s.childMode) reasons += "Child Mode (parent control)"
         score = score.coerceIn(0, 100)
         val band = when {
-            score >= 70 -> RiskBand.RED
-            score >= 45 -> RiskBand.ORANGE
+            score >= ChildModeLogic.redThreshold(s.childMode) -> RiskBand.RED
+            score >= ChildModeLogic.orangeThreshold(s.childMode) -> RiskBand.ORANGE
             score >= 20 -> RiskBand.YELLOW
             else -> RiskBand.GREEN
         }
@@ -88,7 +100,8 @@ object IrisMonitorLogic {
     fun incidentPacket(
         trigger: String, band: RiskBand, score: Int,
         lat: Double?, lng: Double?, fixAgeMin: Long?,
-        batteryPct: Int, guardianNames: List<String>, timeText: String
+        batteryPct: Int, guardianNames: List<String>, timeText: String,
+        heartRateBpm: Int = 0
     ): String = buildString {
         append("SafeNet ALERT (${band.name} risk $score/100) at $timeText. ")
         append("Trigger: $trigger. ")
@@ -99,6 +112,7 @@ object IrisMonitorLogic {
             append(". ")
         } else append("Location: not available yet, Iris is retrying. ")
         if (batteryPct >= 0) append("Phone battery: $batteryPct%. ")
+        if (heartRateBpm > 0) append("Watch heart rate: $heartRateBpm bpm. ")
         if (guardianNames.isNotEmpty())
             append("Alerted in parallel: ${guardianNames.joinToString(", ")}. ")
         append("Sent by Iris, SafeNet's on-device agent.")

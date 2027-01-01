@@ -212,6 +212,26 @@ class LocalStore(context: Context) {
         get() = safeString("incident_packet") ?: ""
         set(v) = prefs.edit().putString("incident_packet", v).apply()
 
+    // ---- 3.1.0 Universal Watch + Child Mode ----
+    var childModeEnabled: Boolean
+        get() = safeBoolean("child_mode")
+        set(v) { prefs.edit().putBoolean("child_mode", v).commit() }
+    var watchHeartRateBpm: Int
+        get() = safeLong("watch_bpm").toInt()
+        set(v) = prefs.edit().putLong("watch_bpm", v.toLong()).apply()
+    var watchHeartRateAtMs: Long
+        get() = safeLong("watch_bpm_at")
+        set(v) = prefs.edit().putLong("watch_bpm_at", v).apply()
+    var watchHeartRateSource: String
+        get() = safeString("watch_bpm_source") ?: ""
+        set(v) = prefs.edit().putString("watch_bpm_source", v).apply()
+    var watchDeviceName: String
+        get() = safeString("watch_device_name") ?: ""
+        set(v) = prefs.edit().putString("watch_device_name", v).apply()
+    var watchBpmHistoryCsv: String
+        get() = safeString("watch_bpm_history") ?: ""
+        set(v) = prefs.edit().putString("watch_bpm_history", v).apply()
+
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
         set(v) { prefs.edit().putBoolean("tutorial_seen", v).commit() }

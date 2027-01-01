@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 3.0.0 Iris Monitor: risk bands GREEN/YELLOW/ORANGE/RED from impact, fall, inactivity, struggle, route stop, check-in miss, battery; ORANGE/RED alert ALL guardians in parallel with pre-filled incident packet (location age, battery, trigger); Watch Me 15 min - no check-in escalates; honest risk line on Home. Control stays with her, Iris monitors in parallel. Phone test pending.",
-  "versionCode": 26,
-  "versionName": "3.0.0"
+  "changelog": "SafeNet 3.1.0 Universal Watch: scan/connect ANY BLE watch/band, live heart-rate BPM + graph if it exposes standard Bluetooth heart rate, Health Connect fallback (delayed) + notification test if closed (Noise etc.), Child Mode parent control (visible monitoring, forced chain/rescue, lower Iris thresholds), Iris Monitor fuses heartbeat+motion (BPM alone never orange). Phone+watch test pending.",
+  "versionCode": 27,
+  "versionName": "3.1.0"
 }

@@ -5,6 +5,17 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 3.1.0 (versionCode 27) - Universal Watch + Child Mode
+One model for any watch/band (Noise or other): BLE scan/connect, live
+heart-rate BPM + graph via standard Bluetooth Heart Rate Service
+(0x180D) when the watch exposes it; Health Connect fallback (delayed,
+labelled) + notification-mirroring test when the watch is closed.
+Iris Monitor fuses heartbeat + motion — BPM alone never reaches
+ORANGE, with struggle/impact it speeds escalation; incident packet
+includes fresh BPM. Child Mode (parent control): visible monitoring,
+auto chain + silent rescue forced on, lower Iris risk thresholds.
+Women Mode unchanged: control stays with her. Phone+watch test pending.
+
 ## 3.0.0 (versionCode 26) - Iris Monitor
 Risk bands GREEN/YELLOW/ORANGE/RED fuse impact, fall, inactivity, struggle, route stop/deviation, check-in miss and battery. ORANGE/RED alert ALL guardians in parallel with a pre-filled incident packet. Watch Me (15 min): no check-in escalates. Honest risk line on Home; score is a heuristic, not proof of attack.
 

@@ -29,6 +29,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -4039,47 +4040,183 @@ private fun MoreScreen(
         }
         VoiceEnrollmentSection(app) { notice = it }
         WhatsAppAutoSection(app) { notice = it }
-        SectionCard("Noise band / watch test") {
-            var bandStatus by remember { mutableStateOf("Tap Check band") }
-            Text(com.vaishnav.safenet.domain.BandLogic.HONEST_LIMIT,
+        SectionCard("Child Mode · parent control") {
+            var childMode by remember {
+                mutableStateOf(app.localStore.childModeEnabled) }
+            Text(com.vaishnav.safenet.domain.ChildModeLogic.EXPLAINER,
                 style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
-            Text(bandStatus, style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Child Mode", fontWeight = FontWeight.SemiBold)
+                    Text(if (childMode)
+                        "ON — visible monitoring, parents first, Iris alerts earlier."
+                        else "OFF — Women Mode: control stays with her.",
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(childMode, { on ->
+                    childMode = on
+                    app.localStore.childModeEnabled = on
+                    if (on) {
+                        // Parent-control defaults: chain + rescue forced on.
+                        app.localStore.autoEscalationChainEnabled = true
+                        autoEscalation = true
+                        app.localStore.silentRescueEnabled = true
+                        silentRescue = true
+                        app.localStore.fallDetectionConsent = true
+                        fallConsent = true
+                    }
+                    notice = "Saved ✓ Child Mode " +
+                        if (on) "ON (parent control)." else "OFF (Women Mode)."
+                })
+            }
+        }
+        SectionCard("Universal Watch · any watch/band") {
+            val watchStatus = remember { mutableStateOf(
+                "Scan to find your Noise/any watch. Live BPM if it " +
+                "exposes Bluetooth heart rate; else Health Connect fallback.") }
+            val watchDevices = remember {
+                mutableStateOf<List<com.vaishnav.safenet.service.WatchDevice>>(
+                    emptyList()) }
+            val bpmState = remember {
+                mutableIntStateOf(app.localStore.watchHeartRateBpm) }
+            val bpmHistory = remember { mutableStateOf(
+                com.vaishnav.safenet.domain.UniversalWatchLogic
+                    .decodeHistory(app.localStore.watchBpmHistoryCsv)) }
+            val ble = remember {
+                com.vaishnav.safenet.service.UniversalWatchBle(context,
+                    onStatus = { watchStatus.value = it },
+                    onDevices = { watchDevices.value = it },
+                    onBpm = { bpm ->
+                        bpmState.intValue = bpm
+                        val hist = (bpmHistory.value + bpm).takeLast(60)
+                        bpmHistory.value = hist
+                        app.localStore.watchHeartRateBpm = bpm
+                        app.localStore.watchHeartRateAtMs =
+                            System.currentTimeMillis()
+                        app.localStore.watchHeartRateSource = "Bluetooth live"
+                        app.localStore.watchBpmHistoryCsv =
+                            com.vaishnav.safenet.domain.UniversalWatchLogic
+                                .encodeHistory(hist)
+                    })
+            }
+            DisposableEffect(Unit) { onDispose { ble.disconnect() } }
+            val blePermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+                if (grants.values.all { it }) ble.startScan()
+                else watchStatus.value =
+                    "Nearby-devices/Bluetooth permission denied — allow it " +
+                    "to scan your watch, or use Health Connect fallback."
+            }
+            Text(com.vaishnav.safenet.domain.UniversalWatchLogic.HONEST_LIMIT,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(watchStatus.value, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(com.vaishnav.safenet.domain.UniversalWatchLogic.bpmLabel(
+                bpmState.intValue.takeIf { it > 0 },
+                app.localStore.watchHeartRateSource.ifBlank { "watch" },
+                app.localStore.watchHeartRateAtMs.takeIf { it > 0 }?.let {
+                    (System.currentTimeMillis() - it) / 1000 }),
+                fontWeight = FontWeight.SemiBold)
+            // Live BPM graph (last 60 readings).
+            val points = com.vaishnav.safenet.domain.UniversalWatchLogic
+                .graphPoints(bpmHistory.value)
+            if (points.size >= 2) {
+                Spacer(Modifier.height(8.dp))
+                Canvas(Modifier.fillMaxWidth().height(80.dp)) {
+                    val stepX = size.width / (points.size - 1).coerceAtLeast(1)
+                    for (i in 1 until points.size) {
+                        drawLine(
+                            color = Teal,
+                            start = androidx.compose.ui.geometry.Offset(
+                                (i - 1) * stepX, size.height * (1f - points[i - 1])),
+                            end = androidx.compose.ui.geometry.Offset(
+                                i * stepX, size.height * (1f - points[i])),
+                            strokeWidth = 4f)
+                    }
+                }
+                Text("BPM graph · last ${points.size} readings · " +
+                    "Iris combines heartbeat + motion (never BPM alone).",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    bandStatus = runCatching {
-                        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE)
-                            as android.bluetooth.BluetoothManager
-                        val adapter = bm.adapter
-                        val names = try {
-                            adapter?.bondedDevices?.mapNotNull { it.name } ?: emptyList()
-                        } catch (e: SecurityException) { emptyList() }
-                        com.vaishnav.safenet.domain.BandLogic.statusLine(
-                            names, adapter?.isEnabled == true) +
-                        "\nMotion sensors: " +
-                        (context.getSystemService(Context.SENSOR_SERVICE)
-                            as android.hardware.SensorManager)
-                            .getSensorList(android.hardware.Sensor.TYPE_ALL).size +
-                        " sensors on this phone (shake 4x uses accelerometer)."
-                    }.getOrElse { "Band check failed: ${it.message}" }
-                }) { Text("Check band") }
+                    val perms = if (Build.VERSION.SDK_INT >= 31) arrayOf(
+                        "android.permission.BLUETOOTH_SCAN",
+                        "android.permission.BLUETOOTH_CONNECT")
+                    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+                    val missing = perms.filter {
+                        ContextCompat.checkSelfPermission(context, it) !=
+                            PackageManager.PERMISSION_GRANTED }
+                    if (missing.isEmpty()) ble.startScan()
+                    else blePermLauncher.launch(missing.toTypedArray())
+                }) { Text("Scan watches") }
+                OutlinedButton(onClick = {
+                    ble.stopScan("Scan stopped."); ble.disconnect()
+                    watchStatus.value = "Watch disconnected."
+                }) { Text("Disconnect") }
+            }
+            watchDevices.value.forEach { dev ->
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = {
+                    app.localStore.watchDeviceName = dev.name
+                    ble.connect(dev.address, dev.name)
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Connect ${dev.name} (${dev.rssi} dBm)", maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    // Health Connect fallback: open HC settings/permission.
+                    val intents = listOf(
+                        Intent("android.health.connect.action.HEALTH_CONNECT_SETTINGS"),
+                        Intent("android.settings.HEALTH_CONNECT_SETTINGS"),
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:com.google.android.apps.healthdata")))
+                    val opened = intents.any { intent ->
+                        runCatching { context.startActivity(intent); true }
+                            .getOrDefault(false) }
+                    notice = if (opened)
+                        "Health Connect opened — allow SafeNet heart rate + " +
+                        "check your watch app (NoiseFit) syncs there. " +
+                        "Fallback BPM is delayed, not live."
+                    else "Health Connect not available on this phone — " +
+                        "Bluetooth live + notification test still work."
+                }, modifier = Modifier.weight(1f)) {
+                    Text("Health Connect fallback", maxLines = 1) }
                 OutlinedButton(onClick = {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
                         as NotificationManager
-                    val ch = android.app.NotificationChannel("band_test",
-                        "SafeNet band test", NotificationManager.IMPORTANCE_HIGH)
-                    nm.createNotificationChannel(ch)
-                    nm.notify(2801, android.app.Notification.Builder(context, "band_test")
-                        .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                        .setContentTitle("SafeNet test")
-                        .setContentText("If your Noise band shows this, mirroring works ✓")
-                        .build())
-                    notice = "Test notification sent - check your band (NoiseFit app notifications ON)."
-                }) { Text("Send test to band") }
+                    nm.createNotificationChannel(android.app.NotificationChannel(
+                        "band_test", "SafeNet watch test",
+                        NotificationManager.IMPORTANCE_HIGH))
+                    nm.notify(3101,
+                        android.app.Notification.Builder(context, "band_test")
+                            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                            .setContentTitle("SafeNet watch test")
+                            .setContentText(
+                                "If your watch shows this, mirroring works ✓")
+                            .build())
+                    notice = "Test notification sent — check your watch " +
+                        "(watch app notifications ON)."
+                }, modifier = Modifier.weight(1f)) {
+                    Text("Send test to watch", maxLines = 1) }
             }
-            Text(com.vaishnav.safenet.domain.BandLogic.heartRateLine(null),
-                style = MaterialTheme.typography.bodyMedium,
+            Text("Paired check: " + runCatching {
+                val bm = context.getSystemService(Context.BLUETOOTH_SERVICE)
+                    as android.bluetooth.BluetoothManager
+                val names = try {
+                    bm.adapter?.bondedDevices?.mapNotNull { it.name }
+                        ?: emptyList()
+                } catch (e: SecurityException) { emptyList() }
+                com.vaishnav.safenet.domain.BandLogic.statusLine(
+                    names, bm.adapter?.isEnabled == true)
+            }.getOrElse { "unavailable (${it.message})" },
+                style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp))
         }
         SectionCard("Offline map pack · Drive / Google Maps") {
