@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.vaishnav.safenet.domain.UniversalWatchLogic
+import com.vaishnav.safenet.domain.WatchCenterLogic
 import java.util.UUID
 
 data class WatchDevice(val name: String, val address: String, val rssi: Int)
@@ -33,7 +34,10 @@ class UniversalWatchBle(
     context: Context,
     private val onStatus: (String) -> Unit,
     private val onDevices: (List<WatchDevice>) -> Unit,
-    private val onBpm: (Int) -> Unit
+    private val onBpm: (Int) -> Unit,
+    private val onBp: (WatchCenterLogic.BloodPressure) -> Unit = {},
+    private val onSpo2: (WatchCenterLogic.PulseOx) -> Unit = {},
+    private val onLiveServices: (Set<String>) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -136,19 +140,27 @@ class UniversalWatchBle(
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val svc = g.getService(UUID.fromString(
-                UniversalWatchLogic.HR_SERVICE_UUID))
-            val chr = svc?.getCharacteristic(UUID.fromString(
-                UniversalWatchLogic.HR_MEASUREMENT_UUID))
-            main.post {
-                if (chr == null) {
-                    onStatus("This watch does not expose standard Bluetooth " +
-                        "heart rate (closed device). Use Health Connect " +
-                        "fallback + notification test below — that is the " +
-                        "honest route for this model.")
-                    return@post
-                }
-                val ok = runCatching { g.setCharacteristicNotification(chr, true) }
+            // 3.2.0 Watch Center: subscribe to EVERY standard vital
+            // the watch exposes — HR, BP, SpO2 — and report the set
+            // so the UI can show the honest capability tier.
+            val targets = listOf(
+                Triple(UniversalWatchLogic.HR_SERVICE_UUID,
+                    UniversalWatchLogic.HR_MEASUREMENT_UUID, "heart rate"),
+                Triple(WatchCenterLogic.BP_SERVICE_UUID,
+                    WatchCenterLogic.BP_MEASUREMENT_UUID, "blood pressure"),
+                Triple(WatchCenterLogic.PLX_SERVICE_UUID,
+                    WatchCenterLogic.PLX_CONTINUOUS_UUID, "SpO2"),
+                Triple(WatchCenterLogic.PLX_SERVICE_UUID,
+                    WatchCenterLogic.PLX_SPOT_UUID, "SpO2")
+            )
+            val live = linkedSetOf<String>()
+            var subscribed = 0
+            for ((svcUuid, chrUuid, label) in targets) {
+                val chr = g.getService(UUID.fromString(svcUuid))
+                    ?.getCharacteristic(UUID.fromString(chrUuid)) ?: continue
+                live += label
+                val ok = runCatching {
+                    g.setCharacteristicNotification(chr, true) }
                     .getOrDefault(false)
                 val cccd = chr.getDescriptor(UUID.fromString(
                     UniversalWatchLogic.CCCD_UUID))
@@ -163,9 +175,23 @@ class UniversalWatchBle(
                         @Suppress("DEPRECATION") g.writeDescriptor(cccd)
                     }
                 }
-                onStatus(if (ok) "Live heart rate subscribed ✓ Keep the " +
-                    "watch worn; BPM updates below and feeds Iris Monitor."
-                    else "Heart-rate subscribe failed — reconnect and retry.")
+                if (ok) subscribed++
+            }
+            main.post {
+                onLiveServices(live)
+                onStatus(when {
+                    live.isEmpty() ->
+                        "Connected, but this watch does not expose " +
+                        "standard Bluetooth vitals (closed device). " +
+                        "Tier 3 notification mirroring + Tier 2 Health " +
+                        "Connect are the honest routes for this model — " +
+                        "enable SafeNet in your watch app notifications."
+                    subscribed > 0 ->
+                        "Live vitals subscribed ✓ ${live.joinToString(", ")}" +
+                        " — keep the watch worn; readings feed Iris Monitor."
+                    else -> "Vitals found (${live.joinToString(", ")}) but " +
+                        "subscribe failed — reconnect and retry."
+                })
             }
         }
 
@@ -184,11 +210,28 @@ class UniversalWatchBle(
 
         private fun handleValue(chr: BluetoothGattCharacteristic,
                                 value: ByteArray) {
-            if (chr.uuid.toString() != UniversalWatchLogic.HR_MEASUREMENT_UUID)
-                return
-            val bpm = UniversalWatchLogic.parseHeartRateMeasurement(value)
-                ?: return
-            main.post { onBpm(bpm) }
+            when (chr.uuid.toString()) {
+                UniversalWatchLogic.HR_MEASUREMENT_UUID -> {
+                    val bpm = UniversalWatchLogic
+                        .parseHeartRateMeasurement(value) ?: return
+                    main.post { onBpm(bpm) }
+                }
+                WatchCenterLogic.BP_MEASUREMENT_UUID -> {
+                    val bp = WatchCenterLogic.parseBloodPressure(value)
+                        ?: return
+                    main.post { onBp(bp) }
+                }
+                WatchCenterLogic.PLX_CONTINUOUS_UUID -> {
+                    val ox = WatchCenterLogic.parsePulseOx(value, false)
+                        ?: return
+                    main.post { onSpo2(ox) }
+                }
+                WatchCenterLogic.PLX_SPOT_UUID -> {
+                    val ox = WatchCenterLogic.parsePulseOx(value, true)
+                        ?: return
+                    main.post { onSpo2(ox) }
+                }
+            }
         }
     }
 }

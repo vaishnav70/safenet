@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -243,7 +244,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab { HOME, GUARDIANS, JOURNEY, MORE }
+private enum class Tab { HOME, GUARDIANS, JOURNEY, WATCH, MORE }
 
 @Composable
 private fun SafeNetRoot(
@@ -883,6 +884,9 @@ private fun MainShell(
                 NavigationBarItem(tab == Tab.JOURNEY, { tab = Tab.JOURNEY },
                     icon = { Icon(Icons.Filled.Route, null) }, label = { Text("Journey") },
                     colors = navColors)
+                NavigationBarItem(tab == Tab.WATCH, { tab = Tab.WATCH },
+                    icon = { Icon(Icons.Filled.Watch, null) }, label = { Text("Watch") },
+                    colors = navColors)
                 NavigationBarItem(tab == Tab.MORE, { tab = Tab.MORE },
                     icon = { Icon(Icons.Filled.Menu, null) }, label = { Text("More") },
                     colors = navColors)
@@ -902,6 +906,7 @@ private fun MainShell(
                     )
                     Tab.GUARDIANS -> GuardiansScreen(app, session)
                     Tab.JOURNEY -> JourneyScreen(app, session)
+                    Tab.WATCH -> WatchCenterScreen(app)
                     Tab.MORE -> MoreScreen(app, session, onSignOut, onAccessibilityChange, themeMode, onThemeModeChange)
                 }
             }
@@ -3672,6 +3677,379 @@ private fun GestureSettingsSection(app: SafeNetApp, onNotice: (String) -> Unit) 
     }
 }
 
+
+// ---------------------------------------------------------------- watch center
+/**
+ * 3.2.0 Watch Center — separate tab, not buried in More. Live HR
+ * graph, BP/SpO2 when the watch exposes standard BLE vitals, phone
+ * motion, high-priority notification mirror test, QR scan connect,
+ * honest Tier 0-3 status. Closed watches stay Tier 2/3, labelled.
+ */
+@Composable
+private fun WatchCenterScreen(app: SafeNetApp) {
+    val context = LocalContext.current
+    val logic = com.vaishnav.safenet.domain.WatchCenterLogic
+    val watchStatus = remember { mutableStateOf(
+        "Scan watches, or scan the watch QR code to connect.") }
+    val watchDevices = remember {
+        mutableStateOf<List<com.vaishnav.safenet.service.WatchDevice>>(
+            emptyList()) }
+    val liveServices = remember { mutableStateOf(
+        app.localStore.watchLiveServicesCsv.split(",")
+            .map { it.trim() }.filter { it.isNotEmpty() }.toSet()) }
+    val connected = remember { mutableStateOf(false) }
+    val bpmState = remember {
+        mutableIntStateOf(app.localStore.watchHeartRateBpm) }
+    val bpmAt = remember {
+        mutableLongStateOf(app.localStore.watchHeartRateAtMs) }
+    val bpmHistory = remember { mutableStateOf(
+        com.vaishnav.safenet.domain.UniversalWatchLogic
+            .decodeHistory(app.localStore.watchBpmHistoryCsv)) }
+    val bpState = remember { mutableStateOf(
+        app.localStore.watchBpSystolic to app.localStore.watchBpDiastolic) }
+    val bpAt = remember { mutableLongStateOf(app.localStore.watchBpAtMs) }
+    val spo2State = remember {
+        mutableIntStateOf(app.localStore.watchSpo2Percent) }
+    val spo2At = remember {
+        mutableLongStateOf(app.localStore.watchSpo2AtMs) }
+    val qrState = remember { mutableStateOf(
+        logic.parseQrWatch(app.localStore.watchQrRaw)) }
+    val motionSamples = remember { mutableStateOf<List<Float>>(emptyList()) }
+
+    val ble = remember {
+        com.vaishnav.safenet.service.UniversalWatchBle(context,
+            onStatus = { msg ->
+                watchStatus.value = msg
+                connected.value = msg.startsWith("Connected") ||
+                    msg.startsWith("Live vitals") ||
+                    msg.startsWith("Vitals found")
+            },
+            onDevices = { watchDevices.value = it },
+            onBpm = { bpm ->
+                bpmState.intValue = bpm
+                bpmAt.longValue = System.currentTimeMillis()
+                val hist = (bpmHistory.value + bpm).takeLast(60)
+                bpmHistory.value = hist
+                app.localStore.watchHeartRateBpm = bpm
+                app.localStore.watchHeartRateAtMs = bpmAt.longValue
+                app.localStore.watchHeartRateSource = "Bluetooth live"
+                app.localStore.watchBpmHistoryCsv =
+                    com.vaishnav.safenet.domain.UniversalWatchLogic
+                        .encodeHistory(hist)
+            },
+            onBp = { bp ->
+                bpState.value = bp.systolic to bp.diastolic
+                bpAt.longValue = System.currentTimeMillis()
+                app.localStore.watchBpSystolic = bp.systolic
+                app.localStore.watchBpDiastolic = bp.diastolic
+                app.localStore.watchBpAtMs = bpAt.longValue
+                bp.pulseBpm?.let { bpmState.intValue = it }
+            },
+            onSpo2 = { ox ->
+                spo2State.intValue = ox.spo2Percent
+                spo2At.longValue = System.currentTimeMillis()
+                app.localStore.watchSpo2Percent = ox.spo2Percent
+                app.localStore.watchSpo2AtMs = spo2At.longValue
+                ox.pulseBpm?.let { bpmState.intValue = it }
+            },
+            onLiveServices = { services ->
+                liveServices.value = services
+                app.localStore.watchLiveServicesCsv =
+                    services.joinToString(",")
+            })
+    }
+    DisposableEffect(Unit) { onDispose { ble.disconnect() } }
+
+    // Phone motion (always available; watch motion only if exposed).
+    DisposableEffect(Unit) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE)
+            as? android.hardware.SensorManager
+        val accel = sm?.getDefaultSensor(
+            android.hardware.Sensor.TYPE_ACCELEROMETER)
+        val listener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(
+                e: android.hardware.SensorEvent?) {
+                val v = e?.values ?: return
+                val mag = kotlin.math.sqrt(
+                    v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+                motionSamples.value =
+                    (motionSamples.value + mag).takeLast(40)
+            }
+            override fun onAccuracyChanged(
+                s: android.hardware.Sensor?, a: Int) {}
+        }
+        if (accel != null) sm.registerListener(listener, accel,
+            android.hardware.SensorManager.SENSOR_DELAY_UI)
+        onDispose { sm?.unregisterListener(listener) }
+    }
+
+    val blePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.all { it }) ble.startScan()
+        else watchStatus.value =
+            "Nearby-devices/Bluetooth permission denied — allow it " +
+            "to scan your watch, or use QR / Health Connect tiers."
+    }
+    fun scanWithPermission() {
+        val perms = if (Build.VERSION.SDK_INT >= 31) arrayOf(
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_CONNECT")
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(context, it) !=
+                PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) ble.startScan()
+        else blePermLauncher.launch(missing.toTypedArray())
+    }
+
+    // QR scan connect: watch pairing QR -> MAC direct BLE connect,
+    // or watch-app link (NoiseFit etc.) to pair + enable mirroring.
+    val qrLauncher = rememberLauncherForActivityResult(
+        com.journeyapps.barcodescanner.ScanContract()) { result ->
+        val contents = result?.contents
+        if (contents.isNullOrBlank()) {
+            watchStatus.value = "QR scan cancelled."
+        } else {
+            val parsed = logic.parseQrWatch(contents)
+            qrState.value = parsed
+            app.localStore.watchQrRaw = contents
+            watchStatus.value = "QR read ✓ " +
+                (parsed?.actionLabel ?: "Scan watches to connect.")
+            parsed?.macAddress?.let { mac ->
+                app.localStore.watchDeviceName =
+                    parsed.deviceName ?: "QR watch"
+                ble.connect(mac, parsed.deviceName ?: "QR watch")
+            }
+        }
+    }
+
+    val pairedNames = runCatching {
+        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE)
+            as android.bluetooth.BluetoothManager
+        try { bm.adapter?.bondedDevices?.mapNotNull { it.name }
+            ?: emptyList() } catch (e: SecurityException) { emptyList() }
+    }.getOrDefault(emptyList())
+    val now = System.currentTimeMillis()
+    val tier = logic.tier(connected.value, liveServices.value,
+        healthConnectSynced = app.localStore.watchHeartRateSource
+            .contains("Health", ignoreCase = true),
+        paired = pairedNames.isNotEmpty())
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("Watch Center", style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold)
+        Text("Any watch/band — SafeNet uses whatever yours exposes, " +
+            "honestly. Phone alone is still a complete safety system.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = mutedColor())
+        Spacer(Modifier.height(10.dp))
+
+        SectionCard("Connection · honest tier") {
+            Text(logic.tierLabel(tier, liveServices.value),
+                fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(watchStatus.value,
+                style = MaterialTheme.typography.bodyMedium)
+            Text("Paired: " + if (pairedNames.isEmpty())
+                "no paired watch found — pair in Bluetooth / watch app first."
+                else pairedNames.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall)
+            if (app.localStore.watchDeviceName.isNotBlank())
+                Text("Last watch: ${app.localStore.watchDeviceName}",
+                    style = MaterialTheme.typography.bodySmall)
+        }
+
+        SectionCard("Live vitals · heartbeat, BP, SpO2") {
+            Text(logic.vitalsLine(bpmState.intValue,
+                bpState.value.first, bpState.value.second,
+                spo2State.intValue),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold)
+            Text("Heart rate ${logic.ageLabel(bpmAt.longValue, now)} · " +
+                "BP ${logic.ageLabel(bpAt.longValue, now)} · " +
+                "SpO2 ${logic.ageLabel(spo2At.longValue, now)}",
+                style = MaterialTheme.typography.bodySmall)
+            val points = com.vaishnav.safenet.domain.UniversalWatchLogic
+                .graphPoints(bpmHistory.value)
+            if (points.size >= 2) {
+                Spacer(Modifier.height(8.dp))
+                Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+                    val stepX = size.width /
+                        (points.size - 1).coerceAtLeast(1)
+                    for (i in 1 until points.size) {
+                        drawLine(color = Teal,
+                            start = androidx.compose.ui.geometry.Offset(
+                                (i - 1) * stepX,
+                                size.height * (1f - points[i - 1])),
+                            end = androidx.compose.ui.geometry.Offset(
+                                i * stepX,
+                                size.height * (1f - points[i])),
+                            strokeWidth = 4f)
+                    }
+                }
+                Text("Heart-rate graph · last ${points.size} readings. " +
+                    "Iris combines heartbeat + motion — vitals alone " +
+                    "never prove danger and never cancel an SOS.",
+                    style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("No live graph yet. Open the heart-rate screen " +
+                    "on your watch, keep it worn snugly, then Scan → " +
+                    "Connect. If it stays empty, your watch is closed " +
+                    "(Tier 2/3) — that is the watch's limit, shown " +
+                    "honestly, not hidden.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(logic.motionLabel(motionSamples.value),
+                fontWeight = FontWeight.SemiBold)
+            val intensity = logic.motionIntensity(motionSamples.value)
+            Canvas(Modifier.fillMaxWidth().height(14.dp)) {
+                drawRect(color = Teal.copy(alpha = 0.25f),
+                    size = size)
+                drawRect(color = Teal,
+                    size = androidx.compose.ui.geometry.Size(
+                        size.width * intensity, size.height))
+            }
+            Text("Phone motion sensor (watch motion only if your " +
+                "watch exposes it). Iris uses motion + heartbeat " +
+                "together for struggle/fall checks.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+
+        SectionCard("Connect watch") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { scanWithPermission() },
+                    modifier = Modifier.weight(1f).height(52.dp)) {
+                    Text("Scan watches", maxLines = 1) }
+                Button(onClick = {
+                    qrLauncher.launch(
+                        com.journeyapps.barcodescanner.ScanOptions()
+                            .setDesiredBarcodeFormats(
+                                com.journeyapps.barcodescanner
+                                    .ScanOptions.QR_CODE)
+                            .setPrompt("Scan watch pairing QR")
+                            .setBeepEnabled(false)
+                            .setOrientationLocked(false))
+                }, modifier = Modifier.weight(1f).height(52.dp)) {
+                    Text("Scan QR code", maxLines = 1) }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = {
+                ble.stopScan("Scan stopped."); ble.disconnect()
+                connected.value = false
+                watchStatus.value = "Watch disconnected."
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text("Disconnect") }
+            watchDevices.value.forEach { dev ->
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = {
+                    app.localStore.watchDeviceName = dev.name
+                    ble.connect(dev.address, dev.name)
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Connect ${dev.name} (${dev.rssi} dBm)",
+                        maxLines = 1)
+                }
+            }
+            qrState.value?.let { qr ->
+                Spacer(Modifier.height(8.dp))
+                Text("QR: ${qr.actionLabel}",
+                    style = MaterialTheme.typography.bodyMedium)
+                qr.url?.let { url ->
+                    OutlinedButton(onClick = {
+                        runCatching { context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure {
+                                watchStatus.value =
+                                    "Could not open watch link: $url" }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open watch app link" +
+                            (qr.watchAppHint?.let { " ($it)" } ?: ""),
+                            maxLines = 1) }
+                }
+                Text("After pairing in the watch app, enable " +
+                    "notifications for SafeNet there, come back and " +
+                    "tap Scan watches.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        SectionCard("Notification mirror test") {
+            Text("Sends a HIGH-priority alert like a real SafeNet " +
+                "alert. If it does not reach the watch, open your " +
+                "watch app (NoiseFit etc.) → Notifications → turn ON " +
+                "SafeNet, and keep the watch connected. Call alerts " +
+                "mirror only if call notifications are ON there too.",
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                val nm = context.getSystemService(
+                    Context.NOTIFICATION_SERVICE) as NotificationManager
+                val channel = android.app.NotificationChannel(
+                    "watch_alert", "SafeNet watch alerts",
+                    NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "High-priority SafeNet alerts " +
+                        "mirrored to your watch"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    lockscreenVisibility =
+                        android.app.Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
+                val openIntent = android.app.PendingIntent.getActivity(
+                    context, 3201,
+                    Intent(context, MainActivity::class.java),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                        android.app.PendingIntent.FLAG_IMMUTABLE)
+                nm.notify(3201,
+                    android.app.Notification.Builder(context, "watch_alert")
+                        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                        .setContentTitle("SafeNet alert test")
+                        .setContentText(
+                            "If your watch shows/vibrates this, " +
+                            "mirroring works ✓")
+                        .setStyle(android.app.Notification.BigTextStyle()
+                            .bigText("SafeNet high-priority alert test. " +
+                                "Real SOS alerts use this channel so " +
+                                "they reach your watch like calls do."))
+                        .setCategory(
+                            android.app.Notification.CATEGORY_ALARM)
+                        .setVisibility(
+                            android.app.Notification.VISIBILITY_PUBLIC)
+                        .setVibrate(longArrayOf(0, 400, 200, 400))
+                        .setContentIntent(openIntent)
+                        .setAutoCancel(true)
+                        .build())
+                watchStatus.value = "High-priority test sent — check " +
+                    "your watch now. No show = enable SafeNet in " +
+                    "watch-app notifications."
+            }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Send high-priority test to watch") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = {
+                val intents = listOf(
+                    Intent("android.health.connect.action.HEALTH_CONNECT_SETTINGS"),
+                    Intent("android.settings.HEALTH_CONNECT_SETTINGS"),
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse(
+                            "package:com.google.android.apps.healthdata")))
+                val opened = intents.any { intent ->
+                    runCatching { context.startActivity(intent); true }
+                        .getOrDefault(false) }
+                watchStatus.value = if (opened)
+                    "Health Connect opened — allow SafeNet + check " +
+                    "your watch app syncs heart rate there. Tier 2 " +
+                    "is delayed, not live."
+                else "Health Connect not available on this phone — " +
+                    "live BLE / notification tiers still work."
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text("Health Connect fallback (Tier 2, delayed)") }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+
 @Composable
 private fun MoreScreen(
     app: SafeNetApp,
@@ -4072,152 +4450,11 @@ private fun MoreScreen(
                 })
             }
         }
-        SectionCard("Universal Watch · any watch/band") {
-            val watchStatus = remember { mutableStateOf(
-                "Scan to find your Noise/any watch. Live BPM if it " +
-                "exposes Bluetooth heart rate; else Health Connect fallback.") }
-            val watchDevices = remember {
-                mutableStateOf<List<com.vaishnav.safenet.service.WatchDevice>>(
-                    emptyList()) }
-            val bpmState = remember {
-                mutableIntStateOf(app.localStore.watchHeartRateBpm) }
-            val bpmHistory = remember { mutableStateOf(
-                com.vaishnav.safenet.domain.UniversalWatchLogic
-                    .decodeHistory(app.localStore.watchBpmHistoryCsv)) }
-            val ble = remember {
-                com.vaishnav.safenet.service.UniversalWatchBle(context,
-                    onStatus = { watchStatus.value = it },
-                    onDevices = { watchDevices.value = it },
-                    onBpm = { bpm ->
-                        bpmState.intValue = bpm
-                        val hist = (bpmHistory.value + bpm).takeLast(60)
-                        bpmHistory.value = hist
-                        app.localStore.watchHeartRateBpm = bpm
-                        app.localStore.watchHeartRateAtMs =
-                            System.currentTimeMillis()
-                        app.localStore.watchHeartRateSource = "Bluetooth live"
-                        app.localStore.watchBpmHistoryCsv =
-                            com.vaishnav.safenet.domain.UniversalWatchLogic
-                                .encodeHistory(hist)
-                    })
-            }
-            DisposableEffect(Unit) { onDispose { ble.disconnect() } }
-            val blePermLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-                if (grants.values.all { it }) ble.startScan()
-                else watchStatus.value =
-                    "Nearby-devices/Bluetooth permission denied — allow it " +
-                    "to scan your watch, or use Health Connect fallback."
-            }
-            Text(com.vaishnav.safenet.domain.UniversalWatchLogic.HONEST_LIMIT,
+        SectionCard("Watch Center") {
+            Text("Watch connection, live heartbeat/BP/SpO2, motion, " +
+                "QR connect and notification test now live in the " +
+                "separate Watch tab at the bottom.",
                 style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(watchStatus.value, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(com.vaishnav.safenet.domain.UniversalWatchLogic.bpmLabel(
-                bpmState.intValue.takeIf { it > 0 },
-                app.localStore.watchHeartRateSource.ifBlank { "watch" },
-                app.localStore.watchHeartRateAtMs.takeIf { it > 0 }?.let {
-                    (System.currentTimeMillis() - it) / 1000 }),
-                fontWeight = FontWeight.SemiBold)
-            // Live BPM graph (last 60 readings).
-            val points = com.vaishnav.safenet.domain.UniversalWatchLogic
-                .graphPoints(bpmHistory.value)
-            if (points.size >= 2) {
-                Spacer(Modifier.height(8.dp))
-                Canvas(Modifier.fillMaxWidth().height(80.dp)) {
-                    val stepX = size.width / (points.size - 1).coerceAtLeast(1)
-                    for (i in 1 until points.size) {
-                        drawLine(
-                            color = Teal,
-                            start = androidx.compose.ui.geometry.Offset(
-                                (i - 1) * stepX, size.height * (1f - points[i - 1])),
-                            end = androidx.compose.ui.geometry.Offset(
-                                i * stepX, size.height * (1f - points[i])),
-                            strokeWidth = 4f)
-                    }
-                }
-                Text("BPM graph · last ${points.size} readings · " +
-                    "Iris combines heartbeat + motion (never BPM alone).",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    val perms = if (Build.VERSION.SDK_INT >= 31) arrayOf(
-                        "android.permission.BLUETOOTH_SCAN",
-                        "android.permission.BLUETOOTH_CONNECT")
-                    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-                    val missing = perms.filter {
-                        ContextCompat.checkSelfPermission(context, it) !=
-                            PackageManager.PERMISSION_GRANTED }
-                    if (missing.isEmpty()) ble.startScan()
-                    else blePermLauncher.launch(missing.toTypedArray())
-                }) { Text("Scan watches") }
-                OutlinedButton(onClick = {
-                    ble.stopScan("Scan stopped."); ble.disconnect()
-                    watchStatus.value = "Watch disconnected."
-                }) { Text("Disconnect") }
-            }
-            watchDevices.value.forEach { dev ->
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = {
-                    app.localStore.watchDeviceName = dev.name
-                    ble.connect(dev.address, dev.name)
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Connect ${dev.name} (${dev.rssi} dBm)", maxLines = 1)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    // Health Connect fallback: open HC settings/permission.
-                    val intents = listOf(
-                        Intent("android.health.connect.action.HEALTH_CONNECT_SETTINGS"),
-                        Intent("android.settings.HEALTH_CONNECT_SETTINGS"),
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:com.google.android.apps.healthdata")))
-                    val opened = intents.any { intent ->
-                        runCatching { context.startActivity(intent); true }
-                            .getOrDefault(false) }
-                    notice = if (opened)
-                        "Health Connect opened — allow SafeNet heart rate + " +
-                        "check your watch app (NoiseFit) syncs there. " +
-                        "Fallback BPM is delayed, not live."
-                    else "Health Connect not available on this phone — " +
-                        "Bluetooth live + notification test still work."
-                }, modifier = Modifier.weight(1f)) {
-                    Text("Health Connect fallback", maxLines = 1) }
-                OutlinedButton(onClick = {
-                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE)
-                        as NotificationManager
-                    nm.createNotificationChannel(android.app.NotificationChannel(
-                        "band_test", "SafeNet watch test",
-                        NotificationManager.IMPORTANCE_HIGH))
-                    nm.notify(3101,
-                        android.app.Notification.Builder(context, "band_test")
-                            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                            .setContentTitle("SafeNet watch test")
-                            .setContentText(
-                                "If your watch shows this, mirroring works ✓")
-                            .build())
-                    notice = "Test notification sent — check your watch " +
-                        "(watch app notifications ON)."
-                }, modifier = Modifier.weight(1f)) {
-                    Text("Send test to watch", maxLines = 1) }
-            }
-            Text("Paired check: " + runCatching {
-                val bm = context.getSystemService(Context.BLUETOOTH_SERVICE)
-                    as android.bluetooth.BluetoothManager
-                val names = try {
-                    bm.adapter?.bondedDevices?.mapNotNull { it.name }
-                        ?: emptyList()
-                } catch (e: SecurityException) { emptyList() }
-                com.vaishnav.safenet.domain.BandLogic.statusLine(
-                    names, bm.adapter?.isEnabled == true)
-            }.getOrElse { "unavailable (${it.message})" },
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 8.dp))
         }
         SectionCard("Offline map pack · Drive / Google Maps") {
             Text("No map billing: SafeNet map is free (OSM/CARTO). Save the " +

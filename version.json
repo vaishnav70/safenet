@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 3.1.0 Universal Watch: scan/connect ANY BLE watch/band, live heart-rate BPM + graph if it exposes standard Bluetooth heart rate, Health Connect fallback (delayed) + notification test if closed (Noise etc.), Child Mode parent control (visible monitoring, forced chain/rescue, lower Iris thresholds), Iris Monitor fuses heartbeat+motion (BPM alone never orange). Phone+watch test pending.",
-  "versionCode": 27,
-  "versionName": "3.1.0"
+  "changelog": "SafeNet 3.2.0 Watch Center: separate Watch tab (not More) with live heart-rate graph, BP/SpO2 if the watch exposes standard Bluetooth vitals, phone motion, high-priority notification mirror test, QR scan connect for watch-app pairing, honest Tier 0-3 connection status. Closed watches (many Noise) stay notification/Health-Connect tier - labelled honestly. Phone+watch test pending.",
+  "versionCode": 28,
+  "versionName": "3.2.0"
 }

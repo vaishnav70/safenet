@@ -231,6 +231,28 @@ class LocalStore(context: Context) {
     var watchBpmHistoryCsv: String
         get() = safeString("watch_bpm_history") ?: ""
         set(v) = prefs.edit().putString("watch_bpm_history", v).apply()
+    // ---- 3.2.0 Watch Center ----
+    var watchBpSystolic: Int
+        get() = safeLong("watch_bp_sys").toInt()
+        set(v) = prefs.edit().putLong("watch_bp_sys", v.toLong()).apply()
+    var watchBpDiastolic: Int
+        get() = safeLong("watch_bp_dia").toInt()
+        set(v) = prefs.edit().putLong("watch_bp_dia", v.toLong()).apply()
+    var watchBpAtMs: Long
+        get() = safeLong("watch_bp_at")
+        set(v) = prefs.edit().putLong("watch_bp_at", v).apply()
+    var watchSpo2Percent: Int
+        get() = safeLong("watch_spo2").toInt()
+        set(v) = prefs.edit().putLong("watch_spo2", v.toLong()).apply()
+    var watchSpo2AtMs: Long
+        get() = safeLong("watch_spo2_at")
+        set(v) = prefs.edit().putLong("watch_spo2_at", v).apply()
+    var watchLiveServicesCsv: String
+        get() = safeString("watch_live_services") ?: ""
+        set(v) = prefs.edit().putString("watch_live_services", v).apply()
+    var watchQrRaw: String
+        get() = safeString("watch_qr_raw") ?: ""
+        set(v) = prefs.edit().putString("watch_qr_raw", v).apply()
 
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")

@@ -5,6 +5,19 @@ Kotlin + Jetpack Compose, package `com.vaishnav.safenet`. Version 1.6.0 (version
 
 > Your voice. Your safety. Help on the way.
 
+## 3.2.0 (versionCode 28) - Watch Center
+Separate **Watch tab** (not buried in More): live heart-rate graph,
+blood pressure (BLE 0x1810) and SpO2 (BLE 0x1822) when the watch
+exposes standard Bluetooth vitals, phone motion sensor, high-priority
+notification mirror test, QR scan connect (MAC direct BLE connect or
+watch-app link e.g. NoiseFit to pair + enable notifications), honest
+Tier 0 phone-only / Tier 1 live vitals / Tier 2 Health Connect
+delayed / Tier 3 notification-only status. Closed watches (many
+Noise models) do not expose sensors to other apps: SafeNet labels
+that honestly and guides enabling SafeNet in watch-app notifications
+so alerts reach the wrist. Vitals are supporting signals only.
+Phone+watch test pending.
+
 ## 3.1.0 (versionCode 27) - Universal Watch + Child Mode
 One model for any watch/band (Noise or other): BLE scan/connect, live
 heart-rate BPM + graph via standard Bluetooth Heart Rate Service

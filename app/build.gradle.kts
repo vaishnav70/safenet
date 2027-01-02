@@ -12,8 +12,8 @@ android {
         applicationId = "com.vaishnav.safenet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "3.1.0"
+        versionCode = 28
+        versionName = "3.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         // Size: ship arm64-v8a native libs only (MapLibre ships 4 ABIs;
@@ -100,5 +100,6 @@ dependencies {
     // MapLibre (open source, no key/billing) + OpenFreeMap style.
     // OpenGL variant for widest phone compatibility (incl. Mi).
     implementation("org.maplibre.gl:android-sdk-opengl:13.8.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
 }
