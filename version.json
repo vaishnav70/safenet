@@ -1,6 +1,6 @@
 {
   "apkUrl": "https://github.com/vaishnav70/safenet/releases/download/apk-latest/SafeNet.apk",
-  "changelog": "SafeNet 3.2.0 Watch Center: separate Watch tab (not More) with live heart-rate graph, BP/SpO2 if the watch exposes standard Bluetooth vitals, phone motion, high-priority notification mirror test, QR scan connect for watch-app pairing, honest Tier 0-3 connection status. Closed watches (many Noise) stay notification/Health-Connect tier - labelled honestly. Phone+watch test pending.",
-  "versionCode": 28,
-  "versionName": "3.2.0"
+  "changelog": "SafeNet 3.3.0 Safety Status: Watch tab renamed Safety Status with readiness checklist, watch disconnect alert (warning only), phone+watch battery warnings, honest alert states (Sending/Not sent yet/Seen/Not delivered/Closed - never help-on-the-way claims), who-can-see line and one-tap silent Stop sharing. Live vitals/QR/notification test from 3.2.0 kept. Phone+watch test pending.",
+  "versionCode": 29,
+  "versionName": "3.3.0"
 }

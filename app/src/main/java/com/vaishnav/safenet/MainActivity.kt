@@ -885,7 +885,7 @@ private fun MainShell(
                     icon = { Icon(Icons.Filled.Route, null) }, label = { Text("Journey") },
                     colors = navColors)
                 NavigationBarItem(tab == Tab.WATCH, { tab = Tab.WATCH },
-                    icon = { Icon(Icons.Filled.Watch, null) }, label = { Text("Watch") },
+                    icon = { Icon(Icons.Filled.Watch, null) }, label = { Text("Safety") },
                     colors = navColors)
                 NavigationBarItem(tab == Tab.MORE, { tab = Tab.MORE },
                     icon = { Icon(Icons.Filled.Menu, null) }, label = { Text("More") },
@@ -3680,10 +3680,10 @@ private fun GestureSettingsSection(app: SafeNetApp, onNotice: (String) -> Unit) 
 
 // ---------------------------------------------------------------- watch center
 /**
- * 3.2.0 Watch Center — separate tab, not buried in More. Live HR
- * graph, BP/SpO2 when the watch exposes standard BLE vitals, phone
- * motion, high-priority notification mirror test, QR scan connect,
- * honest Tier 0-3 status. Closed watches stay Tier 2/3, labelled.
+ * 3.3.0 Safety Status (was Watch Center) — readiness checklist,
+ * disconnect + battery warnings, honest alert states, who-can-see
+ * and one-tap Stop sharing, on top of 3.2.0 live HR/BP/SpO2,
+ * motion, notification test, QR connect, honest Tier 0-3.
  */
 @Composable
 private fun WatchCenterScreen(app: SafeNetApp) {
@@ -3715,6 +3715,36 @@ private fun WatchCenterScreen(app: SafeNetApp) {
     val qrState = remember { mutableStateOf(
         logic.parseQrWatch(app.localStore.watchQrRaw)) }
     val motionSamples = remember { mutableStateOf<List<Float>>(emptyList()) }
+    // 3.3.0 Safety Status state
+    val safety = com.vaishnav.safenet.domain.SafetyStatusLogic
+    val watchBattery = remember {
+        mutableIntStateOf(app.localStore.watchBatteryPercent) }
+    val disconnectAlertOn = remember {
+        mutableStateOf(app.localStore.watchDisconnectAlertEnabled) }
+    val sharingStopped = remember {
+        mutableStateOf(app.localStore.statusSharingStopped) }
+    val safetyNotice = remember { mutableStateOf("") }
+    fun notifySafety(id: Int, title: String, text: String) {
+        val nm = context.getSystemService(
+            Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(android.app.NotificationChannel(
+            "safety_status", "SafeNet safety status",
+            NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Watch disconnect and battery warnings"
+            enableVibration(true)
+            // Secret on lock screen: neutral wording only.
+            lockscreenVisibility =
+                android.app.Notification.VISIBILITY_SECRET
+        })
+        nm.notify(id, android.app.Notification.Builder(
+            context, "safety_status")
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle()
+                .bigText(text))
+            .setVisibility(android.app.Notification.VISIBILITY_SECRET)
+            .setAutoCancel(true).build())
+    }
 
     val ble = remember {
         com.vaishnav.safenet.service.UniversalWatchBle(context,
@@ -3756,6 +3786,45 @@ private fun WatchCenterScreen(app: SafeNetApp) {
                 liveServices.value = services
                 app.localStore.watchLiveServicesCsv =
                     services.joinToString(",")
+            },
+            onConnectionChanged = { isUp, userInitiated ->
+                connected.value = isUp
+                val nowMs = System.currentTimeMillis()
+                if (isUp) {
+                    app.localStore.watchLastConnectedAtMs = nowMs
+                } else {
+                    app.localStore.watchLastDisconnectedAtMs = nowMs
+                    if (safety.shouldAlertDisconnect(
+                            wasConnected = true,
+                            userInitiated = userInitiated,
+                            alertsEnabled = disconnectAlertOn.value,
+                            nowMs = nowMs,
+                            lastAlertAtMs =
+                                app.localStore.watchDisconnectAlertAtMs)) {
+                        app.localStore.watchDisconnectAlertAtMs = nowMs
+                        val msg = safety.disconnectAlertText(
+                            app.localStore.watchDeviceName)
+                        safetyNotice.value = msg
+                        notifySafety(3301,
+                            safety.SECRET_NOTIFICATION_TITLE,
+                            safety.SECRET_NOTIFICATION_TEXT)
+                    }
+                }
+            },
+            onWatchBattery = { pct ->
+                val prev = watchBattery.intValue
+                watchBattery.intValue = pct
+                app.localStore.watchBatteryPercent = pct
+                app.localStore.watchBatteryAtMs =
+                    System.currentTimeMillis()
+                if (safety.shouldWarnBattery(pct,
+                        safety.batteryLevel(prev))) {
+                    val msg = safety.batteryWarningText("Watch", pct)
+                    safetyNotice.value = msg
+                    notifySafety(3302,
+                        safety.SECRET_NOTIFICATION_TITLE,
+                        safety.SECRET_NOTIFICATION_TEXT)
+                }
             })
     }
     DisposableEffect(Unit) { onDispose { ble.disconnect() } }
@@ -3837,13 +3906,126 @@ private fun WatchCenterScreen(app: SafeNetApp) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("Watch Center", style = MaterialTheme.typography.headlineSmall,
+        Text("Safety Status", style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold)
-        Text("Any watch/band — SafeNet uses whatever yours exposes, " +
-            "honestly. Phone alone is still a complete safety system.",
+        Text("Readiness first, honest states always. Any watch/band — " +
+            "SafeNet uses whatever yours exposes. Phone alone is " +
+            "still a complete safety system.",
             style = MaterialTheme.typography.bodyMedium,
             color = mutedColor())
         Spacer(Modifier.height(10.dp))
+
+
+        // 3.3.0 readiness + battery + honest states + stop sharing
+        val phoneBattery = remember {
+            val bm = context.getSystemService(
+                Context.BATTERY_SERVICE) as? android.os.BatteryManager
+            bm?.getIntProperty(
+                android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                ?.takeIf { it in 0..100 } ?: -1
+        }
+        val guardiansNow = app.localStore.guardians()
+        val activeIncident = app.localStore.incidents().firstOrNull {
+            it.status != "stood_down" && it.status != "closed" }
+        val readiness = safety.readiness(
+            guardianCount = guardiansNow.size,
+            monitoringArmed = app.localStore.guardianModeEnabled,
+            phoneBatteryPercent = phoneBattery,
+            watchConnected = connected.value,
+            watchBatteryPercent = watchBattery.intValue,
+            notificationsAllowed = NotificationManagerCompat
+                .from(context).areNotificationsEnabled(),
+            sharingStopped = sharingStopped.value)
+        SectionCard("Readiness · ${readiness.readyCount}/" +
+            "${readiness.checks.size}") {
+            Text(readiness.headline, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            readiness.checks.forEach { check ->
+                Text((if (check.ok) "✓ " else "• ") +
+                    "${check.label}: ${check.detail}",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (phoneBattery in 0..20 || watchBattery.intValue in 0..20) {
+                Spacer(Modifier.height(6.dp))
+                Text("⚠ " + listOfNotNull(
+                    if (phoneBattery in 0..20)
+                        safety.batteryWarningText("Phone", phoneBattery)
+                    else null,
+                    if (watchBattery.intValue in 0..20)
+                        safety.batteryWarningText("Watch",
+                            watchBattery.intValue) else null
+                ).joinToString(" "),
+                    fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment =
+                androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Watch disconnect alert",
+                    modifier = Modifier.weight(1f))
+                Switch(disconnectAlertOn.value, { on ->
+                    disconnectAlertOn.value = on
+                    app.localStore.watchDisconnectAlertEnabled = on
+                    safetyNotice.value = "Disconnect alert " +
+                        if (on) "ON — warning only, never an " +
+                            "emergency alert by itself."
+                        else "OFF."
+                })
+            }
+            if (safetyNotice.value.isNotBlank())
+                Text(safetyNotice.value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold)
+        }
+
+        SectionCard("Alert status · honest states") {
+            if (activeIncident == null) {
+                Text("No active alert. Guardians see only: " +
+                    "\"No active alert.\"",
+                    style = MaterialTheme.typography.bodyMedium)
+            } else {
+                val records = app.localStore
+                    .dispatchRecords(activeIncident.id)
+                if (records.isEmpty())
+                    Text("Alert active — Not sent yet (no dispatch " +
+                        "records). Call 112 if in immediate danger.",
+                        style = MaterialTheme.typography.bodyMedium)
+                records.forEach { r ->
+                    Text("${r.guardianName} · ${r.channel}: " +
+                        safety.honestLabel(r.state,
+                            System.currentTimeMillis() - r.atMs),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(safety.GUARDIAN_GUIDANCE,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(safety.whoCanSeeLine(
+                guardiansNow.map { it.name },
+                alertActive = activeIncident != null,
+                sharingStopped = sharingStopped.value),
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            if (!sharingStopped.value) {
+                Button(onClick = {
+                    sharingStopped.value = true
+                    app.localStore.statusSharingStopped = true
+                    safetyNotice.value = safety.stopSharingLine(true)
+                }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text("Stop sharing now") }
+            } else {
+                OutlinedButton(onClick = {
+                    sharingStopped.value = false
+                    app.localStore.statusSharingStopped = false
+                    safetyNotice.value =
+                        "Sharing resumed — guardians still see " +
+                        "status only during an active alert."
+                }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text("Resume sharing") }
+            }
+            Text(safety.stopSharingLine(sharingStopped.value),
+                style = MaterialTheme.typography.bodySmall)
+        }
 
         SectionCard("Connection · honest tier") {
             Text(logic.tierLabel(tier, liveServices.value),
@@ -4450,10 +4632,10 @@ private fun MoreScreen(
                 })
             }
         }
-        SectionCard("Watch Center") {
-            Text("Watch connection, live heartbeat/BP/SpO2, motion, " +
-                "QR connect and notification test now live in the " +
-                "separate Watch tab at the bottom.",
+        SectionCard("Safety Status") {
+            Text("Readiness, watch connection, live heartbeat/BP/SpO2, " +
+                "motion, QR connect, disconnect/battery warnings and " +
+                "honest alert states live in the Safety tab below.",
                 style = MaterialTheme.typography.bodyMedium)
         }
         SectionCard("Offline map pack · Drive / Google Maps") {

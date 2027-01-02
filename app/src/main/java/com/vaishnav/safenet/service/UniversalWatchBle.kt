@@ -37,8 +37,20 @@ class UniversalWatchBle(
     private val onBpm: (Int) -> Unit,
     private val onBp: (WatchCenterLogic.BloodPressure) -> Unit = {},
     private val onSpo2: (WatchCenterLogic.PulseOx) -> Unit = {},
-    private val onLiveServices: (Set<String>) -> Unit = {}
+    private val onLiveServices: (Set<String>) -> Unit = {},
+    // 3.3.0 Safety Status: explicit link state + watch battery.
+    private val onConnectionChanged: (connected: Boolean,
+        userInitiated: Boolean) -> Unit = { _, _ -> },
+    private val onWatchBattery: (Int) -> Unit = {}
 ) {
+    companion object {
+        const val BATTERY_SERVICE_UUID =
+            "0000180f-0000-1000-8000-00805f9b34fb"
+        const val BATTERY_LEVEL_UUID =
+            "00002a19-0000-1000-8000-00805f9b34fb"
+    }
+    @Volatile private var userInitiatedDisconnect = false
+    @Volatile private var linkUp = false
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val found = LinkedHashMap<String, WatchDevice>()
@@ -104,6 +116,7 @@ class UniversalWatchBle(
             ad.getRemoteDevice(address) }.getOrElse {
             onStatus("Invalid device address."); return }
         disconnect()
+        userInitiatedDisconnect = false
         onStatus("Connecting to $name…")
         gatt = runCatching {
             if (Build.VERSION.SDK_INT >= 23)
@@ -116,6 +129,7 @@ class UniversalWatchBle(
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
+        userInitiatedDisconnect = true
         runCatching { gatt?.disconnect() }
         runCatching { gatt?.close() }
         gatt = null
@@ -128,12 +142,19 @@ class UniversalWatchBle(
             main.post {
                 when (newState) {
                     BluetoothProfile.STATE_CONNECTED -> {
+                        linkUp = true
+                        onConnectionChanged(true, false)
                         onStatus("Connected ✓ Discovering heart-rate service…")
                         runCatching { g.discoverServices() }
                     }
-                    BluetoothProfile.STATE_DISCONNECTED ->
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        val wasUp = linkUp
+                        linkUp = false
+                        if (wasUp) onConnectionChanged(false,
+                            userInitiatedDisconnect)
                         onStatus("Watch disconnected. BPM graph keeps last " +
                             "readings; reconnect to resume live heart rate.")
+                    }
                 }
             }
         }
@@ -177,6 +198,27 @@ class UniversalWatchBle(
                 }
                 if (ok) subscribed++
             }
+            // 3.3.0: Battery Service (0x180F/0x2A19) if exposed —
+            // read once + subscribe; closed watches simply lack it.
+            val battChr = g.getService(UUID.fromString(BATTERY_SERVICE_UUID))
+                ?.getCharacteristic(UUID.fromString(BATTERY_LEVEL_UUID))
+            if (battChr != null) {
+                runCatching { g.setCharacteristicNotification(battChr, true) }
+                val cccd = battChr.getDescriptor(UUID.fromString(
+                    UniversalWatchLogic.CCCD_UUID))
+                if (cccd != null) runCatching {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        g.writeDescriptor(cccd,
+                            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cccd.value =
+                            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        @Suppress("DEPRECATION") g.writeDescriptor(cccd)
+                    }
+                }
+                runCatching { g.readCharacteristic(battChr) }
+            }
             main.post {
                 onLiveServices(live)
                 onStatus(when {
@@ -208,6 +250,22 @@ class UniversalWatchBle(
             handleValue(characteristic, characteristic.value ?: return)
         }
 
+        override fun onCharacteristicRead(
+            g: BluetoothGatt, characteristic: BluetoothGattCharacteristic,
+            value: ByteArray, status: Int
+        ) { if (status == BluetoothGatt.GATT_SUCCESS)
+            handleValue(characteristic, value) }
+
+        @Deprecated("pre-API33 callback")
+        override fun onCharacteristicRead(
+            g: BluetoothGatt, characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            @Suppress("DEPRECATION")
+            if (status == BluetoothGatt.GATT_SUCCESS)
+                handleValue(characteristic, characteristic.value ?: return)
+        }
+
         private fun handleValue(chr: BluetoothGattCharacteristic,
                                 value: ByteArray) {
             when (chr.uuid.toString()) {
@@ -230,6 +288,11 @@ class UniversalWatchBle(
                     val ox = WatchCenterLogic.parsePulseOx(value, true)
                         ?: return
                     main.post { onSpo2(ox) }
+                }
+                BATTERY_LEVEL_UUID -> {
+                    val pct = value.firstOrNull()?.toInt()?.and(0xFF)
+                        ?.takeIf { it in 0..100 } ?: return
+                    main.post { onWatchBattery(pct) }
                 }
             }
         }

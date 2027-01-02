@@ -253,6 +253,30 @@ class LocalStore(context: Context) {
     var watchQrRaw: String
         get() = safeString("watch_qr_raw") ?: ""
         set(v) = prefs.edit().putString("watch_qr_raw", v).apply()
+    // ---- 3.3.0 Safety Status ----
+    /** Watch battery % from BLE Battery Service; -1 = not exposed. */
+    var watchBatteryPercent: Int
+        get() = safeLong("watch_battery_pct", -1L).toInt()
+        set(v) = prefs.edit().putLong("watch_battery_pct", v.toLong()).apply()
+    var watchBatteryAtMs: Long
+        get() = safeLong("watch_battery_at")
+        set(v) = prefs.edit().putLong("watch_battery_at", v).apply()
+    var watchDisconnectAlertEnabled: Boolean
+        get() = safeBoolean("watch_disconnect_alert", true)
+        set(v) { prefs.edit().putBoolean("watch_disconnect_alert", v).commit() }
+    var watchLastConnectedAtMs: Long
+        get() = safeLong("watch_last_connected_at")
+        set(v) = prefs.edit().putLong("watch_last_connected_at", v).apply()
+    var watchLastDisconnectedAtMs: Long
+        get() = safeLong("watch_last_disconnected_at")
+        set(v) = prefs.edit().putLong("watch_last_disconnected_at", v).apply()
+    var watchDisconnectAlertAtMs: Long
+        get() = safeLong("watch_disconnect_alert_at")
+        set(v) = prefs.edit().putLong("watch_disconnect_alert_at", v).apply()
+    /** One-tap silent Stop sharing (Safety Status). */
+    var statusSharingStopped: Boolean
+        get() = safeBoolean("status_sharing_stopped")
+        set(v) { prefs.edit().putBoolean("status_sharing_stopped", v).commit() }
 
     var tutorialSeen: Boolean
         get() = safeBoolean("tutorial_seen")
@@ -499,8 +523,8 @@ class LocalStore(context: Context) {
         try { prefs.getBoolean(key, default) } catch (e: Exception) { default }
     private fun safeString(key: String): String? =
         try { prefs.getString(key, null) } catch (e: Exception) { null }
-    private fun safeLong(key: String): Long =
-        try { prefs.getLong(key, 0L) } catch (e: Exception) { 0L }
+    private fun safeLong(key: String, default: Long = 0L): Long =
+        try { prefs.getLong(key, default) } catch (e: Exception) { default }
 
     private fun readArray(key: String): List<JSONObject> {
         val s = safeString(key) ?: return emptyList()
